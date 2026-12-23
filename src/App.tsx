@@ -2,6 +2,8 @@ import React, { lazy, Suspense, useEffect, useLayoutEffect } from 'react';
 import { BrowserRouter as Router, matchRoutes, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import Layout from './components/Layout';
+import { MMScrollCoordinator } from './design/mindmarket/MMScrollCoordinator';
+import { DesignProvider, useMindMarketDesign } from './design/mindmarket/DesignContext';
 import ScrollToTop from './components/ScrollToTop';
 import { startNativeFeatures } from './lib/nativeBootstrap';
 import { cleanupLegacyDemoSession } from './utils/portfolioDemo';
@@ -18,10 +20,12 @@ import CookieConsent from './components/privacy/CookieConsent';
 import PageMetadata from './components/PageMetadata';
 import { useTheme } from './context/themeContextState';
 import AppearanceToggle from './components/AppearanceToggle';
+import { clearSession } from './lib/session';
 import { loadHomeStarfield } from './lib/appearanceTransition';
 
 // A single optional canvas survives route changes, including the admin boundary.
 const Starfield = lazy(loadHomeStarfield);
+const GlobalAnnouncementPopup = lazy(() => import('./components/announcements/GlobalAnnouncementPopup'));
 
 // Create a QueryClient instance for React Query
 const queryClient = new QueryClient({
@@ -41,6 +45,7 @@ const queryClient = new QueryClient({
 const AppShell: React.FC = () => {
   const location = useLocation();
   const { isDarkMode } = useTheme();
+  const mindmarket = useMindMarketDesign();
   const notFound = isNotFoundRoute(matchRoutes(appRouteConfig, location));
   const isAdminConsole =
     location.pathname === '/admin' || location.pathname.startsWith('/admin/');
@@ -50,8 +55,8 @@ const AppShell: React.FC = () => {
     document.documentElement.dataset.classhubPage = path === '/' ? 'home' : isAdminConsole ? 'admin' : path.slice(1);
     return () => { delete document.documentElement.dataset.classhubPage; };
   }, [path, isAdminConsole]);
-  return <div className={`app-scene${isDarkMode ? ' app-scene--starry' : ''}`}>
-    {isDarkMode && <Suspense fallback={null}><Starfield/></Suspense>}
+  return <div className={`app-scene${isDarkMode && !mindmarket ? ' app-scene--starry' : ''}`}>
+    {isDarkMode && !mindmarket && <Suspense fallback={null}><Starfield/></Suspense>}
     <div className="app-scene__content">
       <PageMetadata notFound={notFound}/>
       {path === '/auth' && <AppearanceToggle className="appearance-toggle--floating"/>}
@@ -74,7 +79,15 @@ function App() {
       queryClient.clear();
     };
     const syncSession = (event: StorageEvent) => {
-      if (event.key === null || ['token', 'authToken', 'authUser'].includes(event.key)) {
+      if (event.key === null || ['token', 'authToken'].includes(event.key)) {
+        // An older admin login can leave a tab-local token. A logout in another
+        // tab must not silently resurrect it after the shared token is removed.
+        try {
+          if (event.newValue === null && !localStorage.getItem('token') && !localStorage.getItem('authToken')) {
+            clearSession();
+            return;
+          }
+        } catch { /* AuthProvider still resolves the current storage state. */ }
         window.dispatchEvent(new Event('auth:changed'));
       }
     };
@@ -89,8 +102,10 @@ function App() {
 
   return (
     <QueryClientProvider client={queryClient}>
+      <DesignProvider>
       <Router>
         <ScrollToTop />
+        <MMScrollCoordinator/>
         <ThemeProvider>
           <AuthProvider>
             <UserProvider>
@@ -99,12 +114,14 @@ function App() {
                   <AppShell />
                   <PetLayer />
                   <CookieConsent />
+                  <Suspense fallback={null}><GlobalAnnouncementPopup /></Suspense>
                 </PetProvider>
               </PopupProvider>
             </UserProvider>
           </AuthProvider>
         </ThemeProvider>
       </Router>
+      </DesignProvider>
     </QueryClientProvider>
   );
 }

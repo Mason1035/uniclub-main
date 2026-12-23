@@ -1,3 +1,5 @@
+import { ROLE_LABELS, roleOf } from '../lib/roles';
+import { useMindMarketDesign } from '../design/mindmarket/DesignContext';
 import LiquidGlass from '../components/LiquidGlass';
 import { useTheme } from '../context/themeContextState';
 import PageShell from '../components/PageShell';
@@ -31,7 +33,8 @@ function Section({ id, number, title, children }: { id: string; number: string; 
 }
 function AccountSettings({ store }: { store: ClassHubPetConfigStore }) {
   const { account, notifications, available, status, error: preferencesError } = useSyncExternalStore(store.subscribe, store.getSnapshot);
-  const { setUser, logout } = useUser(); const { hash } = useLocation();
+  const { user, setUser, logout } = useUser(); const { hash } = useLocation();
+  const mindmarket = useMindMarketDesign();
   const { isDarkMode, toggleDarkMode } = useTheme();
   const [displayName, setDisplayName] = useState(''), [bio, setBio] = useState(''), [email, setEmail] = useState('');
   const [profilePending, setProfilePending] = useState(false), [emailPending, setEmailPending] = useState(false);
@@ -76,7 +79,7 @@ function AccountSettings({ store }: { store: ClassHubPetConfigStore }) {
     <Section id="profile-settings" number="01" title="个人资料">
       <div className="account-avatar"><ProfilePictureUpload size="xl" showUploadButton={false}/><div><p className="font-semibold">头像</p><p className="text-sm text-muted-foreground mt-1">JPEG、PNG 或 WebP，原图不超过 5 MB。</p><button type="button" className="text-link min-h-11 text-sm" onClick={() => setAvatarOpen(true)}>更换头像</button></div></div>
       <dl className="account-identity"><div><dt>真实姓名</dt><dd data-testid="real-name">{account.profile.name}</dd></div><div><dt>学号</dt><dd>{account.profile.uniqueId}</dd></div></dl>
-      <p className="text-sm text-muted-foreground mb-5">真实姓名来自班级账户信息；如需更正，请联系管理员。显示名称用于日常界面，不改变业务身份。</p>
+      <p className="text-sm text-muted-foreground mb-5">当前身份：{ROLE_LABELS[roleOf(user)]}。真实姓名来自班级账户信息；如需更正，请联系管理员。显示名称用于日常界面，不改变业务身份。</p>
       <form onSubmit={event => void submitProfile(event)}>
         <div className="form-field"><label htmlFor="settings-display-name">显示名称</label><input id="settings-display-name" value={displayName} placeholder={account.profile.name} maxLength={30} disabled={profilePending} onChange={e => setDisplayName(e.target.value)}/><p className="text-xs text-muted-foreground">最多 30 字符，留空时使用真实姓名。</p></div>
         <div className="form-field"><label htmlFor="settings-bio">个人简介</label><textarea id="settings-bio" rows={3} maxLength={200} value={bio} disabled={profilePending} onChange={e => setBio(e.target.value)}/><p className="text-xs text-muted-foreground">{bio.length}/200</p></div>
@@ -96,7 +99,7 @@ function AccountSettings({ store }: { store: ClassHubPetConfigStore }) {
       <p role={preferencesError ? 'alert' : 'status'} className={`text-sm mt-3 ${preferencesError ? 'text-destructive' : 'text-muted-foreground'}`}>{preferencesError || (status === 'saving' ? '正在保存偏好…' : '偏好已同步到账号。')}{preferencesError && <button type="button" className="text-link min-h-11 ml-3" onClick={store.retry}>重试保存</button>}</p>
       <Link to="/notifications" className="text-link inline-flex items-center min-h-11 mt-2">打开通知中心 →</Link>
     </Section>
-    <Section id="appearance-settings" number="04" title="外观"><div className="account-notification-row"><div><label htmlFor="settings-dark-mode">深色星空</label><p>在所有页面使用深色星空与液态玻璃。</p></div><Switch id="settings-dark-mode" aria-label="深色星空" checked={isDarkMode} onCheckedChange={value => { if (value !== isDarkMode) toggleDarkMode(); }}/></div></Section>
+    <Section id="appearance-settings" number="04" title="外观"><div className="account-notification-row"><div><label htmlFor="settings-dark-mode">{mindmarket ? '深色模式' : '深色星空'}</label><p>{mindmarket ? '使用深炭色背景与绿色强调色。' : '在所有页面使用深色星空与液态玻璃。'}</p></div><Switch id="settings-dark-mode" aria-label={mindmarket ? '深色模式' : '深色星空'} checked={isDarkMode} onCheckedChange={value => { if (value !== isDarkMode) toggleDarkMode(); }}/></div></Section>
     <PetSettings sectionNumber="05"/>
     <Section id="account-actions" number="06" title="账户操作"><p className="text-sm text-muted-foreground mb-4">退出此浏览器的当前账号，个人资料和偏好将保留。</p><button type="button" className="ed-button secondary" onClick={logout}>退出当前账号</button><div className="mt-4"><Link to="/saved-posts" className="text-link inline-flex min-h-11 items-center">我的收藏 →</Link></div></Section>
     <AvatarManagementModal isOpen={avatarOpen} onClose={() => setAvatarOpen(false)} onSaved={profile => { store.setProfile(profile); setProfileMessage('头像已更新。'); }}/>

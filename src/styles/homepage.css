@@ -266,3 +266,9 @@
   .home-card, .home-card:hover, .home-card:focus-within { background: Canvas; border-color: CanvasText; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
   .home-card::before, .home-card__glass, .home-card__glass-surface, .home-card__glass-fresnel { display: none; }
 }
+
+/* Reserve the same card body while data/chunks arrive; content may still grow. */
+.home-card__body { min-block-size: 10rem; }
+.home-card--pulse .home-card__body { min-block-size: 14rem; }
+.home-card--gallery .home-card__body { min-block-size: 16rem; }
+.home-card__body > [aria-busy='true'] { min-block-size: inherit; }

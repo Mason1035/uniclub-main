@@ -18,6 +18,9 @@ app.use('/uploads', privateResponseHeaders);
 // Nginx is the only trusted proxy in the ECS deployment.
 if (process.env.TRUST_PROXY === 'loopback') app.set('trust proxy', 'loopback');
 
+// Before body parsers: stream uploads and AI responses without buffering them.
+app.use(require('./routes/llmGateway').createLlmGateway());
+
 // IMPORTANT: Set body parser limits for Base64 images
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
@@ -208,13 +211,14 @@ console.log('✅ Notification router mounted at /api/notifications');
 app.use('/api/past-events', pastEventRouter);
 console.log('✅ Past Event router mounted at /api/past-events');
 
-// ClassHub admin console API (every route requires User.isAdmin === true)
+// ClassHub console API: live role checks protect business and system capabilities.
 const adminRouter = require('./routes/adminRouter');
 app.use('/api/admin', adminRouter);
 console.log('✅ Admin router mounted at /api/admin');
 
 const quantificationRouter = require('./routes/quantificationRouter');
 app.use('/api/quantification', quantificationRouter);
+app.use('/api/assignments', require('./routes/assignmentRouter').router);
 
 // Manual class-fee receipts use private MongoDB Binary images.
 app.use('/api/fees', require('./routes/feesRouter'));
@@ -232,6 +236,10 @@ console.log('✅ Featured router mounted at /api/featured');
 // Search router
 const searchRouter = require('./routes/searchRouter');
 app.use('/api/search', searchRouter);
+
+// Authenticated member AI: permission-filtered retrieval, private memory and usage.
+app.use('/api/assistant', require('./routes/assistantFeedbackRouter'));
+app.use('/api/assistant', require('./routes/assistantRouter'));
 console.log('✅ Search router mounted at /api/search');
 
 // Debug endpoint: 班级名单概览。

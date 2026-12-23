@@ -1,4 +1,4 @@
-import { defineConfig, loadEnv } from "vite";
+import { defineConfig, loadEnv, type HtmlTagDescriptor, type IndexHtmlTransformContext } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
 
@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
         port: Number(process.env.VITE_PORT || 8081),
       },
       proxy: {
+        '/LLM': { target: apiProxyTarget, changeOrigin: false, timeout: 300000 },
         '/uploads': { target: apiProxyTarget, changeOrigin: true },
         '/api': {
           target: apiProxyTarget,
@@ -34,6 +35,24 @@ export default defineConfig(({ mode }) => {
     },
     plugins: [
       react(),
+      {
+        name: 'classhub-artwork-preload',
+        transformIndexHtml(_html: string, context: IndexHtmlTransformContext): HtmlTagDescriptor[] {
+          const asset = (name: string, fallback: string) => {
+            const file = Object.values(context.bundle || {}).find(item => item.type === 'asset' && item.name === name);
+            return file ? `/${file.fileName}` : fallback;
+          };
+          const resources = [
+            { href: asset('hero.webp', '/mindmarket/posters/hero.webp'), as: 'image' },
+            { href: asset('rive.wasm', '/mindmarket/wasm/rive.wasm'), as: 'fetch', type: 'application/wasm' },
+            { href: asset('hero_animation.riv', '/mindmarket/rive/hero_animation.riv'), as: 'fetch', type: 'application/octet-stream' },
+          ];
+          // Start on the HTML parser's clock, before React and the Rive runtime.
+          // Other routes and reduced-motion users never preload unused animation.
+          return [{ tag: 'script', injectTo: 'head-prepend', attrs: { 'data-classhub-artwork-preload': '' }, children:
+            `if(location.pathname==='/'){for(const resource of ${JSON.stringify(resources)}){if(resource.as==='fetch'&&matchMedia('(prefers-reduced-motion: reduce)').matches)continue;const link=document.createElement('link');link.rel='preload';link.as=resource.as;link.href=resource.href;if(resource.type)link.type=resource.type;if(resource.as==='fetch')link.crossOrigin='anonymous';link.fetchPriority='high';document.head.appendChild(link);}}` }];
+        },
+      },
     ].filter(Boolean),
     resolve: {
       alias: {

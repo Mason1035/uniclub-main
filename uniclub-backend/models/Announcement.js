@@ -19,6 +19,10 @@ const announcementSchema = new mongoose.Schema({
     required: true,
     maxlength: 4000
   },
+  bodyFormat: { type: String, enum: ['plain', 'markdown'], default: 'plain' },
+  // Explicit opt-in: popup content is visible to visitors before login.
+  popupEnabled: { type: Boolean, default: false },
+  popupVersion: { type: Number, default: 0, min: 0 },
 
   // 重要程度，前端用于配色
   level: {

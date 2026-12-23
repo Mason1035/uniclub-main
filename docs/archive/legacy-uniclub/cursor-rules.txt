@@ -130,4 +130,3 @@ Or integrate into main server (see NEWS_CURATION_GUIDE.md)
 - Detailed guide: `NEWS_CURATION_GUIDE.md`
 - If user reports "stuck terminal" - they ran daemon instead of one-time script
 - Solution: Press Ctrl+C, then use `npm run curate:win`
-

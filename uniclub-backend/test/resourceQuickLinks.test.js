@@ -71,11 +71,12 @@ const memberPath = '/api/resource-quick-links';
 const adminPath = '/api/admin/resource-quick-links';
 const custom = { name: '课程工具', url: 'https://example.com/tools', description: '常用课程入口' };
 
-test('read requires a live JWT; missing, revoked and nonexistent accounts are rejected', async () => {
-  assert.equal((await request('GET', memberPath, null)).status, 401);
-  assert.equal((await request('GET', memberPath, member, undefined, { tokenVersion: 4 })).status, 401);
-  assert.equal((await request('GET', memberPath, missing)).status, 401);
+test('public quick links can be read without a session or with stale credentials', async () => {
+  assert.equal((await request('GET', memberPath, null)).status, 200);
+  assert.equal((await request('GET', memberPath, member, undefined, { tokenVersion: 4 })).status, 200);
+  assert.equal((await request('GET', memberPath, missing)).status, 200);
   assert.equal((await request('GET', memberPath)).status, 200);
+  assert.equal(repository.writes, 0);
 });
 
 test('server-owned defaults have the exact order and links, with no seeding or private metadata', async () => {

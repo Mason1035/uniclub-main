@@ -145,4 +145,3 @@ Get-Content uniclub-backend\.env
 ---
 
 **Remember: Your `.env` file is the heart of your app. Protect it!** 🛡️
-

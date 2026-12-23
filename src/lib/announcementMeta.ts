@@ -7,6 +7,7 @@ export interface Announcement {
   _id: string;
   title: string;
   body: string;
+  bodyFormat?: 'plain' | 'markdown';
   level: 'info' | 'important' | 'urgent';
   pinned: boolean;
   link?: string;

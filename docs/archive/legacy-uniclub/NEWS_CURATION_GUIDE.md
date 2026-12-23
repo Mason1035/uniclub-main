@@ -383,4 +383,3 @@ npm run curate:win:verbose
 **Last Updated:** October 27, 2025  
 **Curation Engine:** Claude 3.5 Haiku + News API  
 **Status:** ✅ Production Ready
-

@@ -4,6 +4,8 @@ import DeveloperFloat, { type Developer, Geometry } from './about/DeveloperFloat
 import AboutBackground from './about/AboutBackground';
 import { useAboutMotion } from './about/useAboutMotion';
 import './about/about.css';
+import MMAbout from '../design/mindmarket/MMAbout';
+import { useMindMarketDesign } from '../design/mindmarket/DesignContext';
 
 const DEVELOPERS: Developer[] = [
   { name: '何宇轩', shape: 'orbit' },
@@ -21,7 +23,7 @@ const FEATURES = [
 ];
 
 /** 公开介绍：沿用原文与链接，不读取成员或其他班级私有记录。 */
-export default function AboutPage() {
+function LegacyAboutPage() {
   const scope = useRef<HTMLDivElement>(null);
   useAboutMotion(scope);
   return <div className="about-experience" ref={scope}>
@@ -70,4 +72,10 @@ export default function AboutPage() {
           <Link className="about-text-link" to="/">返回公开首页 <span aria-hidden="true">→</span></Link></div>
         </section>
   </div>;
+}
+
+
+/** Mount one complete experience so legacy scroll controllers never run in the new design. */
+export default function AboutPage() {
+  return useMindMarketDesign() ? <MMAbout/> : <LegacyAboutPage/>;
 }

@@ -1,0 +1,67 @@
+<script lang="ts">
+	import { toast } from 'svelte-sonner';
+	import { goto } from '$lib/classhub/navigation';
+	import { onMount, getContext } from 'svelte';
+
+	const i18n = getContext('i18n');
+
+	import { getPromptById, updatePromptById } from '$lib/apis/prompts';
+	import { page } from '$lib/classhub/stores';
+
+	import PromptEditor from '$lib/components/workspace/Prompts/PromptEditor.svelte';
+
+	let prompt = null;
+	let disabled = false;
+
+	// Get prompt ID from route params
+	$: promptId = $page.params.id;
+
+	const onSubmit = async (_prompt) => {
+		const updatedPrompt = await updatePromptById(localStorage.llmToken, _prompt);
+		if (updatedPrompt) {
+			toast.success($i18n.t('Prompt updated successfully'));
+			// Update local prompt state to reflect the new version
+			prompt = {
+				id: updatedPrompt.id,
+				name: updatedPrompt.name,
+				command: updatedPrompt.command,
+				content: updatedPrompt.content,
+				version_id: updatedPrompt.version_id,
+				tags: updatedPrompt.tags,
+				access_grants:
+					updatedPrompt?.access_grants === undefined ? [] : updatedPrompt?.access_grants
+			};
+		}
+		return updatedPrompt;
+	};
+
+	onMount(async () => {
+		if (promptId) {
+			const _prompt = await getPromptById(localStorage.llmToken, promptId).catch((error) => {
+				toast.error(`${error}`);
+				return null;
+			});
+
+			if (_prompt) {
+				disabled = !_prompt.write_access ?? true;
+				prompt = {
+					id: _prompt.id,
+					name: _prompt.name,
+					command: _prompt.command,
+					content: _prompt.content,
+					version_id: _prompt.version_id,
+					tags: _prompt.tags,
+					access_grants: _prompt?.access_grants === undefined ? [] : _prompt?.access_grants
+				};
+			} else {
+				goto('/workspace/prompts');
+			}
+		} else {
+			goto('/workspace/prompts');
+		}
+	});
+</script>
+
+{#if prompt}
+	<PromptEditor {prompt} {onSubmit} {disabled} edit />
+{/if}

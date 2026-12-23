@@ -47,7 +47,7 @@ export function createAppearanceTransition(commit: (dark: boolean) => void,
     clearColors();
     // Resume between requests while an optional chunk is still loading.
     freeze(false);
-    if (dark && !instant()) {
+    if (dark && root.dataset.classhubDesign !== 'mindmarket' && !instant()) {
       try { await prepareDark(); } catch { /* Optional artwork does not block the theme. */ }
     }
     if (previous) await previous.updateCallbackDone.catch(() => {});
@@ -69,7 +69,7 @@ export function createAppearanceTransition(commit: (dark: boolean) => void,
       try {
         const transition = document.startViewTransition(async () => {
           apply();
-          if (dark && committed && !disposed) await waitForStarfield();
+          if (dark && committed && !disposed && root.dataset.classhubDesign !== 'mindmarket') await waitForStarfield();
         });
         active = transition;
         // A skipped/cancelled animation still performs its DOM update.

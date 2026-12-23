@@ -1,0 +1,17 @@
+[Unit]
+Description=ClassHub AI workspace
+After=docker.service network-online.target
+Requires=docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStartPre=-/usr/bin/docker rm -f classhub-llm
+ExecStart=/usr/bin/docker run --name classhub-llm --rm --network host --memory 600m --user 65534:65534 --env-file /opt/classhub/shared/llm.env -v /opt/classhub/current/apps/llm-workspace:/srv/classhub/apps/llm-workspace:ro -v /opt/classhub/shared/llm:/data classhub-llm-runtime:stable
+ExecStop=/usr/bin/docker stop --time 15 classhub-llm
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

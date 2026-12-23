@@ -96,9 +96,9 @@ Response: { success: true, viewed: true, engagement: <engagement object> }
 // Get user's engagement for specific content
 GET /api/engagement/user/:contentType/:contentId
 Authorization: Bearer <token>
-Response: { 
-  success: true, 
-  engagement: { liked: true, saved: false, shared: true, viewed: true } 
+Response: {
+  success: true,
+  engagement: { liked: true, saved: false, shared: true, viewed: true }
 }
 
 // Get user's liked content
@@ -113,9 +113,9 @@ Response: { success: true, content: [<content objects>], page: 1, limit: 20 }
 
 // Get engagement stats for content
 GET /api/engagement/stats/:contentType/:contentId
-Response: { 
-  success: true, 
-  stats: { totalLikes: 15, totalSaves: 8, totalShares: 3, totalViews: 142 } 
+Response: {
+  success: true,
+  stats: { totalLikes: 15, totalSaves: 8, totalShares: 3, totalViews: 142 }
 }
 
 // Get batch engagement for multiple items
@@ -155,7 +155,7 @@ Response: {
         size: 1024000
       },
       {
-        type: "video", 
+        type: "video",
         url: "/uploads/social/video-456.mp4",
         filename: "video-456.mp4",
         size: 5120000,
@@ -339,7 +339,7 @@ Response: { success: true, message: "User checked in successfully" }
 // Custom hook for content engagement
 const useEngagement = (contentType, contentId) => {
   const [engagement, setEngagement] = useState(null);
-  
+
   const toggleLike = async () => {
     const response = await fetch(`/api/engagement/like/${contentType}/${contentId}`, {
       method: 'POST',
@@ -348,7 +348,7 @@ const useEngagement = (contentType, contentId) => {
     const data = await response.json();
     setEngagement(data.engagement);
   };
-  
+
   // Similar for save, share, etc.
   return { engagement, toggleLike, toggleSave, share };
 };
@@ -358,7 +358,7 @@ const useEngagement = (contentType, contentId) => {
 ```javascript
 const EventRSVP = ({ eventId }) => {
   const [rsvpStatus, setRsvpStatus] = useState(null);
-  
+
   const handleRSVP = async (status) => {
     const response = await fetch(`/api/events/${eventId}/rsvp`, {
       method: 'POST',
@@ -371,7 +371,7 @@ const EventRSVP = ({ eventId }) => {
     const data = await response.json();
     setRsvpStatus(data.rsvp.status);
   };
-  
+
   const addToCalendar = async () => {
     const response = await fetch(`/api/events/${eventId}/calendar`, {
       method: 'POST',
@@ -393,4 +393,4 @@ const EventRSVP = ({ eventId }) => {
 - **SocialPost**: Enhanced with media, hashtags, mentions
 - **User**: Extended profile with social links and stats
 
-All endpoints include proper authentication, validation, error handling, and consistent response formats. 
+All endpoints include proper authentication, validation, error handling, and consistent response formats.

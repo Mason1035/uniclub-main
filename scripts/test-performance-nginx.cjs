@@ -10,6 +10,9 @@ for (const name of ['nginx.conf', 'nginx-https.conf']) {
     const updated = updatePerformanceConfig(original);
     assert.equal(updatePerformanceConfig(updated), updated);
     assert.match(updated, /gzip_comp_level 6;/);
+    assert.match(updated, /gzip_types[^;]*application\/wasm[^;]*application\/octet-stream/);
+    assert.match(updated, /default_type application\/wasm;/);
+    assert.match(updated, /types \{ application\/wasm wasm; \}/);
     assert.match(updated, /max-age=31536000, immutable/);
     assert.match(updated, /fonts\/classhub\|branding/);
     assert.equal(updated.match(/ssl_certificate[^;]*;/g)?.join('\n'), original.match(/ssl_certificate[^;]*;/g)?.join('\n'));

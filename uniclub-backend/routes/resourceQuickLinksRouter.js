@@ -1,6 +1,5 @@
 const express = require('express');
-const authenticateToken = require('../middleware/auth');
-const { requireAdmin } = require('../middleware/admin');
+const { requireStaff } = require('../middleware/admin');
 const ResourceQuickLinkService = require('../services/ResourceQuickLinkService');
 const ResourceQuickLinkRepository = require('../services/ResourceQuickLinkRepository');
 const { ResourceQuickLinkError } = require('../utils/resourceQuickLinks');
@@ -20,8 +19,9 @@ function handleError(error, req, res, next) {
 function createResourceQuickLinksRouters(service = new ResourceQuickLinkService(new ResourceQuickLinkRepository())) {
   const userRouter = express.Router();
   const adminRouter = express.Router();
-  userRouter.use(privateResponse, authenticateToken);
-  adminRouter.use(privateResponse, requireAdmin);
+  // Resource navigation is public; all management still uses live staff checks.
+  userRouter.use(privateResponse);
+  adminRouter.use(privateResponse, requireStaff);
 
   userRouter.get('/', async (req, res) => res.json({ links: await service.list() }));
   adminRouter.post('/', async (req, res) => res.status(201).json({ link: await service.create(req.body, String(req.adminUser._id)) }));

@@ -1,9 +1,10 @@
+import { backendPermissionFor, hasPermission, roleOf, ROLE_LABELS } from '../../lib/roles';
 /**
  * AdminLayout - ClassHub console shell (sidebar + header + routed content).
  */
 import React, { useState } from 'react';
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from '../../components/ui/dialog';
-import { NavLink, Outlet } from 'react-router-dom';
+import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import {
   Bell,
   Bot,
@@ -13,6 +14,7 @@ import {
   ClipboardList,
   ExternalLink,
   Images,
+  Inbox,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -35,16 +37,17 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   { to: '/admin', label: '数据概览', icon: <LayoutDashboard className="h-4 w-4" />, end: true },
-  { to: '/admin/roster', label: '班级名单', icon: <ClipboardList className="h-4 w-4" /> },
   { to: '/admin/members', label: '班级成员', icon: <Users className="h-4 w-4" /> },
   { to: '/admin/events', label: '活动管理', icon: <CalendarDays className="h-4 w-4" /> },
   { to: '/admin/news', label: '新闻管理', icon: <Newspaper className="h-4 w-4" /> },
   { to: '/admin/resources', label: '资源管理', icon: <BookOpen className="h-4 w-4" /> },
   { to: '/admin/quantification', label: '量化材料', icon: <Archive className="h-4 w-4" /> },
+  { to: '/admin/assignments', label: '作业管理', icon: <ClipboardList className="h-4 w-4" /> },
   { to: '/admin/fees', label: '班费管理', icon: <Wallet className="h-4 w-4" /> },
   { to: '/admin/gallery', label: '相册管理', icon: <Images className="h-4 w-4" /> },
   { to: '/admin/notifications', label: '通知管理', icon: <Bell className="h-4 w-4" /> },
   { to: '/admin/ai', label: 'AI 助手', icon: <Bot className="h-4 w-4" /> },
+  { to: '/admin/feedback', label: '反馈收件箱', icon: <Inbox className="h-4 w-4" /> },
 ];
 
 const Brand: React.FC = () => {
@@ -61,9 +64,11 @@ const Brand: React.FC = () => {
   );
 };
 
-const SidebarNav: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => (
+const SidebarNav: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => {
+  const user = useAdminSession();
+  return (
   <nav className="space-y-1">
-    {NAV_ITEMS.map((item) => (
+    {NAV_ITEMS.filter(item => hasPermission(user, backendPermissionFor(item.to))).map((item) => (
       <NavLink
         key={item.to}
         to={item.to}
@@ -82,11 +87,15 @@ const SidebarNav: React.FC<{ onNavigate?: () => void }> = ({ onNavigate }) => (
       </NavLink>
     ))}
   </nav>
-);
+  );
+};
 
 const AdminLayout: React.FC = () => {
   const user = useAdminSession();
+  const location = useLocation();
+  const permitted = hasPermission(user, backendPermissionFor(location.pathname));
   const [mobileOpen, setMobileOpen] = useState(false);
+  const isOverview = permitted && location.pathname.replace(/\/+$/, '') === '/admin';
 
   const handleLogout = () => {
     clearSession();
@@ -94,7 +103,7 @@ const AdminLayout: React.FC = () => {
   };
 
   return (
-    <div className="admin-workspace min-h-screen">
+    <div className={`admin-workspace min-h-screen${isOverview ? ' admin-workspace--overview' : ''}`}>
       {/* Desktop sidebar */}
       <aside className="admin-sidebar fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-border bg-card px-3 py-5 lg:flex">
         <Brand />
@@ -115,7 +124,7 @@ const AdminLayout: React.FC = () => {
       {/* Mobile drawer */}
       <Dialog open={mobileOpen} onOpenChange={setMobileOpen}><DialogContent className="admin-menu"><DialogTitle>管理导航</DialogTitle><DialogDescription>选择需要管理的班级内容。</DialogDescription><div className="mt-4"><SidebarNav onNavigate={() => setMobileOpen(false)} /></div></DialogContent></Dialog>
 
-      <div className="lg:pl-64">
+      <div className="admin-workspace__body lg:pl-64">
         <header className="admin-topbar sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-border bg-card/95 px-4 sm:px-6">
           <div className="flex items-center gap-3">
             <button
@@ -135,8 +144,8 @@ const AdminLayout: React.FC = () => {
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <AppearanceToggle />
             <div className="min-w-0 max-w-[8rem] text-right sm:max-w-none">
-              <p className="truncate text-xs font-medium text-foreground">{user?.name || '管理员'}</p>
-              <p className="truncate text-[11px] text-muted-foreground">{user?.email}</p>
+              <p className="truncate text-xs font-medium text-foreground">{user?.name || '班级成员'}</p>
+              <p className="truncate text-[11px] text-muted-foreground">{ROLE_LABELS[roleOf(user)]}{user?.email ? ` · ${user.email}` : ''}</p>
             </div>
             <button
               type="button"
@@ -149,8 +158,8 @@ const AdminLayout: React.FC = () => {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
-          <Outlet />
+        <main className="admin-main mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 lg:py-8">
+          {permitted ? <Outlet/> : <section role="alert" className="rounded-2xl border border-border bg-card p-6"><h1 className="text-xl font-semibold">当前身份无法访问此栏目</h1><p className="mt-3 text-sm text-muted-foreground">当前身份：{ROLE_LABELS[roleOf(user)]}。系统设置、AI 助手和名单维护仅向具有相应权限的管理员开放。</p><NavLink className="ed-button mt-5" to="/admin">返回后台首页</NavLink></section>}
         </main>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { addDays, startOfMonth, startOfWeek } from 'date-fns';
@@ -25,11 +25,11 @@ function Pages({ page, pages, total, onChange }: { page: number; pages: number; 
 export default function EventsPage() {
   const [mode, setMode] = usePageViewState<'list' | 'calendar'>('event-mode', 'list');
   const [category, setCategory] = usePageViewState('event-category', '全部');
-  const [view, setView] = useState<'upcoming' | 'ongoing'>('upcoming');
-  const [search, setSearch] = useState(''); const [keyword, setKeyword] = useState('');
-  const [year, setYear] = useState('all'); const [page, setPage] = useState(1); const [pastPage, setPastPage] = useState(1); const [legacyPage, setLegacyPage] = useState(1);
-  const [range, setRange] = useState(() => { const first = startOfWeek(startOfMonth(new Date()), { weekStartsOn: 1 }); return { from: first.toISOString(), to: addDays(first, 42).toISOString() }; });
-  const changeRange = useCallback((from: string, to: string) => { setRange(previous => previous.from === from && previous.to === to ? previous : { from, to }); setPage(1); }, []);
+  const [view, setView] = usePageViewState<'upcoming' | 'ongoing'>('event-view', 'upcoming');
+  const [search, setSearch] = usePageViewState('event-search', ''); const [keyword, setKeyword] = usePageViewState('event-keyword', '');
+  const [year, setYear] = usePageViewState('event-year', 'all'); const [page, setPage] = usePageViewState('event-page', 1); const [pastPage, setPastPage] = usePageViewState('event-past-page', 1); const [legacyPage, setLegacyPage] = usePageViewState('event-legacy-page', 1);
+  const [range, setRange] = usePageViewState('event-range', (() => { const first = startOfWeek(startOfMonth(new Date()), { weekStartsOn: 1 }); return { from: first.toISOString(), to: addDays(first, 42).toISOString() }; })());
+  const changeRange = useCallback((from: string, to: string) => { if (range.from !== from || range.to !== to) { setRange({from,to}); setPage(1); } }, [range.from,range.to,setPage,setRange]);
   const filters = { eventType: category === '全部' ? undefined : category, search: keyword || undefined };
   const query = useQuery({ queryKey: ['events', mode, view, category, keyword, page, mode === 'calendar' ? range : null], queryFn: ({ signal }) => activityApi.list({ ...filters, view: mode === 'calendar' ? 'calendar' : view, page, limit: mode === 'calendar' ? 100 : 12, ...(mode === 'calendar' ? range : {}) }, signal), staleTime: 30000 });
   const past = useQuery({ queryKey: ['events', 'past', category, keyword, year, pastPage], queryFn: ({ signal }) => activityApi.list({ ...filters, view: 'past', year: year === 'all' ? undefined : year, page: pastPage, limit: 12 }, signal), staleTime: 30000 });

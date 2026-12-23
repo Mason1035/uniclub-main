@@ -71,7 +71,7 @@ test('Vercel routing keeps public HTML, private noindex, assets and actual 404 d
     assert.equal(route.dest, document);
     assert.equal(route.headers['X-Robots-Tag'], undefined);
   }
-  for (const url of ['/auth', '/settings', '/admin/ai', '/Admin/AI', '/admin/events/1234567890abcdef12345678', '/events/1234567890abcdef12345678', '/NEWS', '/functions/random-call', '/news/1234567890abcdef12345678']) {
+  for (const url of ['/auth', '/settings', '/admin/ai', '/Admin/AI', '/admin/feedback', '/Admin/Feedback', '/admin/events/1234567890abcdef12345678', '/events/1234567890abcdef12345678', '/NEWS', '/functions/random-call', '/news/1234567890abcdef12345678', '/assignments', '/admin/assignments']) {
     const route = resolve(url);
     assert.equal(route.dest, '/app.html');
     assert.equal(route.headers['X-Robots-Tag'], 'noindex, nofollow, noarchive');
@@ -89,7 +89,11 @@ test('Vercel routing keeps public HTML, private noindex, assets and actual 404 d
   assert.equal(resolve('/uploads/private-picture.png').headers['X-Robots-Tag'], 'noindex, nofollow, noarchive');
   assert.equal(resolve('/sitemap.xml').dest, '/sitemap.xml');
   assert.equal(resolve('/robots.txt').dest, '/robots.txt');
-  assert.equal(resolve('/static/chunk.js').dest, '/$1');
+  assert.equal(resolve('/static/chunk.js').dest, '/static/$1');
+  for (const url of ['/static/rive-version.wasm', '/static/hero-version.riv', '/static/hero-version.webp']) {
+    assert.equal(resolve(url).dest, '/static/$1');
+    assert.equal(resolve(url).headers['Cache-Control'], 'public, max-age=31536000, immutable');
+  }
 });
 
 async function freePort() {
@@ -115,6 +119,7 @@ test('actual Nginx responses: public HTML, member shells, denied API, 404 and ca
   fs.writeFileSync(path.join(staticDirectory, 'sitemap.xml'), '<urlset/>');
   fs.mkdirSync(path.join(staticDirectory, 'static'));
   fs.writeFileSync(path.join(staticDirectory, 'static', 'chunk.js'), 'console.log("asset")');
+  fs.writeFileSync(path.join(staticDirectory, 'static', 'rive-version.wasm'), Buffer.alloc(4096, 1));
   const api = http.createServer((request, response) => {
     response.writeHead(request.url.startsWith('/uploads/') ? 200 : 401, { 'Content-Type': 'text/plain' });
     response.end(request.url.startsWith('/uploads/') ? 'Existing media' : 'Authentication required');
@@ -149,7 +154,7 @@ test('actual Nginx responses: public HTML, member shells, denied API, 404 and ca
       assert.ok((await response.text()).includes(document.slice(1)), url);
       assert.equal(response.headers.get('x-robots-tag'), null, url);
     }
-    for (const url of ['/auth', '/settings', '/admin/ai', '/Admin/AI', '/admin/events/1234567890abcdef12345678', '/events/1234567890abcdef12345678', '/NEWS', '/social', '/functions/random-call', '/article/1234567890abcdef12345678']) {
+    for (const url of ['/auth', '/settings', '/admin/ai', '/Admin/AI', '/admin/feedback', '/Admin/Feedback', '/admin/events/1234567890abcdef12345678', '/events/1234567890abcdef12345678', '/NEWS', '/social', '/functions/random-call', '/article/1234567890abcdef12345678', '/assignments', '/admin/assignments']) {
       const response = await get(url);
       assert.equal(response.status, 200, url);
       assert.ok((await response.text()).includes('app.html'), url);
@@ -181,6 +186,11 @@ test('actual Nginx responses: public HTML, member shells, denied API, 404 and ca
       assert.ok(response.headers.get('location').endsWith(`${canonical}?utm_source=test`));
     }
     assert.equal((await get('/static/chunk.js')).status, 200);
+    const wasm = await get('/static/rive-version.wasm');
+    assert.equal(wasm.status, 200);
+    assert.equal(wasm.headers.get('content-type'), 'application/wasm');
+    assert.equal(wasm.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+    assert.equal(wasm.headers.get('content-encoding'), 'gzip');
     assert.equal((await get('/sitemap.xml')).headers.get('content-type'), 'application/xml');
     assert.equal((await get('/robots.txt')).status, 200);
     // A previous pre-SEO release remains usable after application rollback.

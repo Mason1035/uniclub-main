@@ -55,6 +55,17 @@ test('SSE requires a completed result and translates interrupted streams', async
   await assert.rejects(readAiStream(broken, options()), error => error.code === 'NETWORK_ERROR' && !error.message.includes('socket'));
 });
 
+test('SSE forwards queue status before an answer without treating it as a completed reply', async () => {
+  const encoder = new TextEncoder(), statuses = [];
+  const result = await readAiStream(responseFrom([encoder.encode(
+    frame('status', { phase: 'queued', message: '正在排队，请稍候。' })
+    + frame('status', { phase: 'answering', message: '正在回答。' })
+    + frame('result', { answer: '已完成' }),
+  )]), options({ onStatus: status => statuses.push(status) }));
+  assert.deepEqual(statuses.map(status => status.phase), ['queued', 'answering']);
+  assert.equal(result.answer, '已完成');
+});
+
 test('SSE reports provider/rate errors without exposing technical messages', async () => {
   const encoder = new TextEncoder();
   await assert.rejects(readAiStream(responseFrom([encoder.encode(frame('error', { code: 'RATE_LIMIT', error: '提问太频繁，请稍后重试。' }))]), options()), error => error.code === 'RATE_LIMIT' && error.message.includes('太频繁'));

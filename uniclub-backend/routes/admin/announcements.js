@@ -11,11 +11,22 @@ const Notification = require('../../models/Notification');
 const { escapeRegex, paginationOf, paged } = require('./_shared');
 
 const LEVELS = ['info', 'important', 'urgent'];
+function popupFields(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return '请提交有效的公告内容。';
+  if (Object.hasOwn(body, 'popupVersion')) return '弹窗版本由服务器管理。';
+  if (body.popupEnabled !== undefined && typeof body.popupEnabled !== 'boolean') return '弹窗开关必须为开启或关闭。';
+  if (body.renewPopup !== undefined && typeof body.renewPopup !== 'boolean') return '再次提醒选项格式不正确。';
+  if (body.bodyFormat !== undefined && !['plain', 'markdown'].includes(body.bodyFormat)) return '请选择纯文本或格式化内容。';
+  return null;
+}
 
 const shape = (doc) => ({
   id: doc._id,
   title: doc.title,
   body: doc.body,
+  bodyFormat: doc.bodyFormat || 'plain',
+  popupEnabled: doc.popupEnabled === true,
+  popupVersion: doc.popupVersion ?? 0,
   level: doc.level,
   pinned: doc.pinned === true,
   link: doc.link || '',
@@ -97,6 +108,8 @@ router.get('/', async (req, res) => {
 /* ------------------------------------------------------------------ */
 router.post('/', async (req, res) => {
   try {
+    const invalid = popupFields(req.body);
+    if (invalid) return res.status(400).json({ error: invalid });
     const title = String(req.body.title || '').trim();
     const body = String(req.body.body || '').trim();
     const level = LEVELS.includes(req.body.level) ? req.body.level : 'info';
@@ -107,6 +120,8 @@ router.post('/', async (req, res) => {
     const doc = await Announcement.create({
       title,
       body,
+      bodyFormat: req.body.bodyFormat || 'plain',
+      popupEnabled: req.body.popupEnabled === true,
       level,
       pinned: req.body.pinned === true,
       link: String(req.body.link || '').trim(),
@@ -129,11 +144,15 @@ router.post('/', async (req, res) => {
 /* ------------------------------------------------------------------ */
 router.put('/:id', async (req, res) => {
   try {
+    const invalid = popupFields(req.body);
+    if (invalid) return res.status(400).json({ error: invalid });
     if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
       return res.status(400).json({ error: 'Invalid announcement ID' });
     }
 
     const updates = {};
+    if (typeof req.body.popupEnabled === 'boolean') updates.popupEnabled = req.body.popupEnabled;
+    if (req.body.bodyFormat !== undefined) updates.bodyFormat = req.body.bodyFormat;
     if (typeof req.body.title === 'string') {
       const title = req.body.title.trim();
       if (!title) return res.status(400).json({ error: '标题不能为空' });
@@ -152,11 +171,14 @@ router.put('/:id', async (req, res) => {
       updates.expiresAt = req.body.expiresAt ? new Date(req.body.expiresAt) : null;
     }
 
-    if (Object.keys(updates).length === 0) {
+    if (Object.keys(updates).length === 0 && req.body.renewPopup !== true) {
       return res.status(400).json({ error: '没有需要更新的字段' });
     }
 
-    const doc = await Announcement.findByIdAndUpdate(req.params.id, updates, {
+    const doc = await Announcement.findByIdAndUpdate(req.params.id, {
+      $set: updates,
+      ...(req.body.renewPopup === true ? { $inc: { popupVersion: 1 } } : {}),
+    }, {
       new: true,
       runValidators: true,
     }).populate('author', 'name email');

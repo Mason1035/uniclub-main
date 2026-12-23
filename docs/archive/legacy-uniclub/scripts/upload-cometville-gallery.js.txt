@@ -126,4 +126,3 @@ async function uploadGalleryImages() {
 
 // Run the upload
 uploadGalleryImages();
-
