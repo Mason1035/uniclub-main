@@ -7,6 +7,14 @@ location ~ "^/(?:fonts/classhub|branding)/[^/]+[.-][a-f0-9]{10}\.(?:woff2|webp|p
     add_header X-Content-Type-Options nosniff always;
     add_header Referrer-Policy strict-origin-when-cross-origin always;
 }
+location ~ "^/static/[^/]+\\.wasm$" {
+    try_files $uri =404;
+    default_type application/wasm;
+    types { application/wasm wasm; }
+    add_header Cache-Control "public, max-age=31536000, immutable";
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+}
 # END CLASSHUB PERFORMANCE`;
 
 // Work only inside ClassHub static-serving server blocks. Respect quoted regex
@@ -42,6 +50,7 @@ function updatePerformanceConfig(config, { http2 = true } = {}) {
         .replace(/^[ \t]*gzip_comp_level\s+\d+\s*;\n?/gm, '')
         .replace(/^[ \t]*gzip_vary\s+(?:on|off)\s*;\n?/gm, '')
         .replace(/^([ \t]*)gzip\s+on\s*;/m, '$&\n$1gzip_comp_level 6;\n$1gzip_vary on;')
+        .replace(/^([ \t]*)gzip_types\s+([^;]*);/m, (_, indent, types) => `${indent}gzip_types ${[...new Set(types.trim().split(/\s+/).concat(['application/wasm', 'application/octet-stream']))].join(' ')};`)
         .replace(/^([ \t]*)location\s+\/static\/\s*\{/m, (location, indent) => cacheLocation.split('\n').map(line => indent + line).join('\n') + '\n\n' + location);
       if (http2 && !/^\s*http2\s+on\s*;/m.test(block)) {
         block = block.replace(/^([ \t]*listen\s+[^;]*\bssl\b)([^;]*;)/gm, (line, before, after) => /\bhttp2\b/.test(line) ? line : `${before} http2${after}`);

@@ -18,6 +18,9 @@ app.use('/uploads', privateResponseHeaders);
 // Nginx is the only trusted proxy in the ECS deployment.
 if (process.env.TRUST_PROXY === 'loopback') app.set('trust proxy', 'loopback');
 
+// Before body parsers: stream uploads and AI responses without buffering them.
+app.use(require('./routes/llmGateway').createLlmGateway());
+
 // IMPORTANT: Set body parser limits for Base64 images
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));

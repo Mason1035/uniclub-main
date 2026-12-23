@@ -2,7 +2,7 @@ const fs = require('node:fs');
 
 // Keep this whitelist aligned with routeConfig.tsx / validContentParams. A
 // database-valid ID still needs the existing authenticated API to resolve it.
-const memberPathSource = String.raw`/(?:auth|settings|saved-posts|notifications|debug|news|announcements|events|social|functions(?:/random-call)?|quantification|fees|resources|admin(?:/(?:roster|members|events(?:/[a-fA-F0-9]{24})?|news|resources|gallery|notifications|ai|quantification|fees))?|(?:article|news|event|events|past-events|resource)/[a-fA-F0-9]{24}|comments/(?:news|event|resource|social)/[a-fA-F0-9]{24})/?`;
+const memberPathSource = String.raw`/(?:auth|llm-access|settings|saved-posts|notifications|debug|news|announcements|events|social|functions(?:/random-call)?|quantification|assignments|fees|resources|admin(?:/(?:roster|members|events(?:/[a-fA-F0-9]{24})?|news|resources|gallery|notifications|ai|feedback|quantification|assignments|fees))?|(?:article|news|event|events|past-events|resource)/[a-fA-F0-9]{24}|comments/(?:news|event|resource|social)/[a-fA-F0-9]{24})/?`;
 const memberPath = new RegExp(`^${memberPathSource}$`, 'i');
 const publicPages = { '/': '/index.html', '/privacy': '/privacy.html', '/about': '/about.html' };
 
@@ -64,6 +64,32 @@ location = /sitemap.xml {
     add_header Cache-Control "public, max-age=3600";
     ${indent(securityHeaders, '    ').trimStart()}
 }
+location = /LLM { return 308 /LLM/; }
+location ^~ /LLM/ {
+    ${indent(privateHeaders, '    ').trimStart()}
+    proxy_pass http://127.0.0.1:5050;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 300s;
+    proxy_buffering off;
+}
+location ~ "^/api/assignments/[a-fA-F0-9]{24}/submission$" {
+    add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    add_header Cache-Control "private, no-store" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy strict-origin-when-cross-origin always;
+    client_max_body_size 51m;
+    proxy_pass http://127.0.0.1:5050;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $remote_addr;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_read_timeout 150s;
+}
 location ~* "^${memberPathSource}$" {
     # index.html is a safe compatibility fallback during activation/rollback
     # of a release built before the public-only prerender step existed.
@@ -107,7 +133,9 @@ function updateLocations(block) {
     const declaration = match[2].trim();
     const padding = match[1] + '    ';
     locations.lastIndex = end;
-    if (declaration === '/' || declaration === '= /index.html') {
+    if (declaration === '^~ /LLM/' || declaration === '= /LLM' || declaration === '/LLM/') {
+      location = '';
+    } else if (declaration === '/' || declaration === '= /index.html') {
       if (declaration === '/') fallbackFound = true;
       // Remove the old SPA fallback; the managed block is inserted below.
       location = '';

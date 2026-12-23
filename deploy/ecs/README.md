@@ -182,3 +182,5 @@ AI 每日新闻的本地实现沿用统一 DeepSeek Assistant 与 NewsAPI 搜索
 参考：
 - [MongoDB 兼容性检查源码](https://github.com/mongodb/mongo/blob/r8.3.11/src/mongo/db/startup_check_rseq.cpp)
 - [Let's Encrypt 的 IP 证书说明](https://letsencrypt.org/2026/03/11/shorter-certs-certbot)
+
+首页插画使用与原动画一致的静态首帧，Rive 引擎和人物动画通过 HTML 提前加载，页面下方的装饰图片按需加载。Rive/WASM 与首帧在构建时输出到带版本的 `/static/` 地址，复用该目录的一年浏览器缓存；替换资源后构建会自动更新地址。性能配置同时为 WASM/Rive 启用 gzip，并为 WASM 明确响应类型。首次访问仍需下载和初始化引擎；再次访问可使用浏览器缓存，静态首帧覆盖初始化期间的等待。部署需同时更新前端产物和 Nginx 性能配置。

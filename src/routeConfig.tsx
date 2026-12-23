@@ -16,6 +16,7 @@ const pages = {
   ResourceDetailPage: lazy(() => import('./pages/ResourceDetailPage')),
   CommentsPage: lazy(() => import('./pages/CommentsPage')),
   AuthPage: lazy(() => import('./pages/AuthPage')),
+  LlmAccessPage: lazy(() => import('./pages/LlmAccessPage')),
   DebugPage: lazy(() => import('./pages/DebugPage')),
   SavedPostsPage: lazy(() => import('./pages/SavedPostsPage')),
   PastEventDetailPage: lazy(() => import('./pages/PastEventDetailPage')),
@@ -98,3 +99,4 @@ export const appRouteConfig = createRoutesFromElements(<>
       <Route path="/auth" element={<pages.AuthPage />} />
     <Route path="*" element={<pages.NotFound />} />
     </>);
+      <Route path="/llm-access" element={<pages.LlmAccessPage />} />

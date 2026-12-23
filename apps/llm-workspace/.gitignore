@@ -1,0 +1,9 @@
+node_modules/
+.venv/
+.svelte-kit/
+build/
+data/
+.env*
+!.env.example
+__pycache__/
+*.pyc

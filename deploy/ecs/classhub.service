@@ -9,6 +9,7 @@ User=classhub
 Group=classhub
 WorkingDirectory=/opt/classhub/current/uniclub-backend
 EnvironmentFile=/opt/classhub/shared/backend.env
+EnvironmentFile=-/opt/classhub/shared/llm.env
 ExecStart=/usr/bin/node index.js
 Restart=on-failure
 RestartSec=5

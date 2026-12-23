@@ -1,0 +1,1024 @@
+{
+  "/video/queue": {
+    "type": "object",
+    "properties": {
+      "model": {
+        "type": "string"
+      },
+      "consents": {
+        "type": "object",
+        "properties": {
+          "seedance": {
+            "type": "object",
+            "properties": {
+              "confirmed_terms_and_privacy": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              "confirmed_legal_right": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              "confirmed_screening_acknowledged": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              }
+            },
+            "required": [
+              "confirmed_terms_and_privacy",
+              "confirmed_legal_right",
+              "confirmed_screening_acknowledged"
+            ]
+          }
+        }
+      },
+      "prompt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32000
+      },
+      "negative_prompt": {
+        "type": "string",
+        "maxLength": 32000
+      },
+      "duration": {
+        "type": "string",
+        "enum": [
+          "1s",
+          "2s",
+          "3s",
+          "4s",
+          "5s",
+          "6s",
+          "7s",
+          "8s",
+          "9s",
+          "10s",
+          "11s",
+          "12s",
+          "13s",
+          "14s",
+          "15s",
+          "16s",
+          "17s",
+          "18s",
+          "19s",
+          "20s",
+          "21s",
+          "22s",
+          "23s",
+          "24s",
+          "25s",
+          "26s",
+          "27s",
+          "28s",
+          "29s",
+          "30s",
+          "-1",
+          "1 gen",
+          "auto",
+          "Auto"
+        ]
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "1:1",
+          "2:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "9:21",
+          "16:9",
+          "21:9",
+          "adaptive",
+          "auto"
+        ]
+      },
+      "omni_reference_task_type": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "reference",
+          "edit",
+          "extend"
+        ]
+      },
+      "resolution": {
+        "type": "string",
+        "enum": [
+          "256p",
+          "360p",
+          "480p",
+          "540p",
+          "580p",
+          "720p",
+          "768p",
+          "1080p",
+          "1440p",
+          "2160p",
+          "2k",
+          "4k",
+          "1x",
+          "2x",
+          "4x",
+          "2K",
+          "480P",
+          "768P",
+          "1080P",
+          "true_1080p"
+        ]
+      },
+      "upscale_factor": {
+        "type": "integer",
+        "enum": [
+          1,
+          2,
+          4
+        ]
+      },
+      "enhancement_model": {
+        "type": "string"
+      },
+      "target_fps": {
+        "type": "integer"
+      },
+      "softness": {
+        "type": "number",
+        "minimum": 1,
+        "maximum": 5
+      },
+      "creativity": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "realism": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "sharp": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "compression": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "noise": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "halo": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "grain": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 0.1
+      },
+      "recover_detail": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "h264_output": {
+        "type": "boolean"
+      },
+      "output_format": {
+        "type": "string",
+        "enum": [
+          "mp4",
+          "prores"
+        ]
+      },
+      "slowdown_factor": {
+        "type": "integer",
+        "enum": [
+          1,
+          2,
+          4,
+          8
+        ]
+      },
+      "audio": {
+        "type": "boolean"
+      },
+      "camera_trajectory": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "time": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "azimuth": {
+              "type": "number"
+            },
+            "elevation": {
+              "type": "number",
+              "minimum": -90,
+              "maximum": 90
+            },
+            "distance": {
+              "type": "number",
+              "minimum": 0,
+              "exclusiveMinimum": true
+            }
+          },
+          "required": [
+            "time",
+            "azimuth",
+            "elevation",
+            "distance"
+          ],
+          "additionalProperties": false
+        },
+        "minItems": 2,
+        "maxItems": 12
+      },
+      "image_url": {
+        "type": "string"
+      },
+      "end_image_url": {
+        "type": "string"
+      },
+      "image_strength": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "audio_url": {
+        "type": "string"
+      },
+      "video_url": {
+        "type": "string"
+      },
+      "reference_image_urls": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 30
+      },
+      "reference_video_urls": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 10
+      },
+      "reference_audio_urls": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 10
+      },
+      "reference_document_urls": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 1
+      },
+      "elements": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "frontal_image_url": {
+              "type": "string"
+            },
+            "reference_image_urls": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 3
+            },
+            "video_url": {
+              "type": "string"
+            }
+          }
+        },
+        "maxItems": 4
+      },
+      "scene_image_urls": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "maxItems": 4
+      },
+      "keyframes": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "image_url": {
+              "type": "string"
+            },
+            "frame_index": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "image_url",
+            "frame_index"
+          ]
+        },
+        "maxItems": 10
+      }
+    },
+    "required": [
+      "model",
+      "duration"
+    ]
+  },
+  "/video/quote": {
+    "type": "object",
+    "properties": {
+      "model": {
+        "type": "string"
+      },
+      "duration": {
+        "type": "string",
+        "enum": [
+          "1s",
+          "2s",
+          "3s",
+          "4s",
+          "5s",
+          "6s",
+          "7s",
+          "8s",
+          "9s",
+          "10s",
+          "11s",
+          "12s",
+          "13s",
+          "14s",
+          "15s",
+          "16s",
+          "17s",
+          "18s",
+          "19s",
+          "20s",
+          "21s",
+          "22s",
+          "23s",
+          "24s",
+          "25s",
+          "26s",
+          "27s",
+          "28s",
+          "29s",
+          "30s",
+          "-1",
+          "1 gen",
+          "auto",
+          "Auto"
+        ]
+      },
+      "aspect_ratio": {
+        "type": "string",
+        "enum": [
+          "1:1",
+          "2:1",
+          "2:3",
+          "3:2",
+          "3:4",
+          "4:3",
+          "4:5",
+          "5:4",
+          "9:16",
+          "9:21",
+          "16:9",
+          "21:9",
+          "adaptive",
+          "auto"
+        ]
+      },
+      "resolution": {
+        "type": "string",
+        "enum": [
+          "256p",
+          "360p",
+          "480p",
+          "540p",
+          "580p",
+          "720p",
+          "768p",
+          "1080p",
+          "1440p",
+          "2160p",
+          "2k",
+          "4k",
+          "1x",
+          "2x",
+          "4x",
+          "2K",
+          "480P",
+          "768P",
+          "1080P",
+          "true_1080p"
+        ]
+      },
+      "upscale_factor": {
+        "type": "integer",
+        "enum": [
+          1,
+          2,
+          4
+        ]
+      },
+      "enhancement_model": {
+        "type": "string"
+      },
+      "target_fps": {
+        "type": "integer"
+      },
+      "slowdown_factor": {
+        "type": "integer",
+        "enum": [
+          1,
+          2,
+          4,
+          8
+        ]
+      },
+      "audio": {
+        "type": "boolean"
+      },
+      "video_url": {
+        "type": "string"
+      },
+      "reference_video_total_duration": {
+        "type": "number",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "model",
+      "duration"
+    ]
+  },
+  "/audio/queue": {
+    "type": "object",
+    "properties": {
+      "model": {
+        "type": "string"
+      },
+      "prompt": {
+        "type": "string",
+        "minLength": 1
+      },
+      "lyrics_prompt": {
+        "type": "string"
+      },
+      "duration_seconds": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true
+          },
+          {
+            "type": "string",
+            "pattern": "^\\d+$"
+          }
+        ]
+      },
+      "force_instrumental": {
+        "type": "boolean"
+      },
+      "lyrics_optimizer": {
+        "type": "boolean"
+      },
+      "loop": {
+        "type": "boolean"
+      },
+      "voice": {
+        "type": "string"
+      },
+      "language_code": {
+        "type": "string"
+      },
+      "speed": {
+        "type": "number",
+        "minimum": 0.25,
+        "maximum": 4
+      }
+    },
+    "required": [
+      "model",
+      "prompt"
+    ],
+    "additionalProperties": false
+  },
+  "/audio/quote": {
+    "type": "object",
+    "properties": {
+      "model": {
+        "type": "string"
+      },
+      "duration_seconds": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true
+          },
+          {
+            "type": "string",
+            "pattern": "^\\d+$"
+          }
+        ]
+      },
+      "character_count": {
+        "type": "integer",
+        "minimum": 0,
+        "exclusiveMinimum": true
+      }
+    },
+    "required": [
+      "model"
+    ],
+    "additionalProperties": false
+  },
+  "/audio/voice-changer/queue": {
+    "type": "object",
+    "properties": {
+      "model": {
+        "type": "string"
+      },
+      "file": {
+        "type": "string",
+        "format": "binary"
+      },
+      "audio_url": {
+        "type": "string"
+      },
+      "voice": {
+        "type": "string"
+      },
+      "remove_background_noise": {
+        "type": "boolean"
+      },
+      "seed": {
+        "type": "integer",
+        "minimum": 0
+      }
+    },
+    "required": [
+      "model"
+    ],
+    "additionalProperties": false
+  },
+  "/audio/voice-changer/quote": {
+    "type": "object",
+    "properties": {
+      "model": {
+        "type": "string"
+      },
+      "duration_seconds": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": 0,
+            "exclusiveMinimum": true
+          },
+          {
+            "type": "string",
+            "pattern": "^\\d+$"
+          }
+        ]
+      }
+    },
+    "required": [
+      "model",
+      "duration_seconds"
+    ],
+    "additionalProperties": false
+  },
+  "/audio/speech": {
+    "type": "object",
+    "properties": {
+      "input": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 4096
+      },
+      "language": {
+        "type": "string",
+        "minLength": 2,
+        "maxLength": 32
+      },
+      "model": {
+        "type": "string",
+        "enum": [
+          "tts-kokoro",
+          "tts-qwen3-0-6b",
+          "tts-qwen3-1-7b",
+          "tts-xai-v1",
+          "tts-inworld-1-5-max",
+          "tts-chatterbox-hd",
+          "tts-orpheus",
+          "tts-elevenlabs-turbo-v2-5",
+          "tts-minimax-speech-02-hd",
+          "tts-gemini-3-1-flash",
+          "tts-gradium-v1",
+          "tts-heygen-voice",
+          "tts-heygen-voice-turbo"
+        ]
+      },
+      "prompt": {
+        "type": "string",
+        "maxLength": 500
+      },
+      "response_format": {
+        "type": "string",
+        "enum": [
+          "mp3",
+          "opus",
+          "aac",
+          "flac",
+          "wav",
+          "pcm"
+        ]
+      },
+      "speed": {
+        "type": "number",
+        "minimum": 0.25,
+        "maximum": 4
+      },
+      "streaming": {
+        "type": "boolean"
+      },
+      "temperature": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 2
+      },
+      "top_p": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "voice": {
+        "type": "string",
+        "maxLength": 512
+      }
+    },
+    "required": [
+      "input"
+    ],
+    "additionalProperties": false
+  },
+  "/audio/transcriptions": {
+    "type": "object",
+    "properties": {
+      "file": {
+        "type": "string",
+        "format": "binary"
+      },
+      "model": {
+        "type": "string",
+        "enum": [
+          "nvidia/parakeet-tdt-0.6b-v3",
+          "openai/whisper-large-v3",
+          "fal-ai/wizper",
+          "elevenlabs/scribe-v2",
+          "stt-xai-v1"
+        ]
+      },
+      "response_format": {
+        "type": "string",
+        "enum": [
+          "json",
+          "text"
+        ]
+      },
+      "timestamps": {
+        "type": "boolean"
+      },
+      "language": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
+  },
+  "/embeddings": {
+    "type": "object",
+    "properties": {
+      "dimensions": {
+        "type": "integer",
+        "minimum": 1
+      },
+      "encoding_format": {
+        "type": "string",
+        "enum": [
+          "float",
+          "base64"
+        ]
+      },
+      "input": {
+        "anyOf": [
+          {
+            "minLength": 1,
+            "type": "string"
+          },
+          {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 2048,
+            "minItems": 1,
+            "type": "array"
+          }
+        ]
+      },
+      "model": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "string",
+            "enum": [
+              "text-embedding-bge-m3",
+              "text-embedding-bge-en-icl",
+              "text-embedding-qwen3-8b",
+              "text-embedding-qwen3-0-6b",
+              "text-embedding-multilingual-e5-large-instruct",
+              "text-embedding-3-small",
+              "text-embedding-3-large",
+              "gemini-embedding-2-preview",
+              "text-embedding-nemotron-embed-vl-1b-v2"
+            ]
+          }
+        ]
+      },
+      "user": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "input",
+      "model"
+    ],
+    "additionalProperties": false
+  },
+  "/decisions": {
+    "type": "object",
+    "properties": {
+      "state": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "type": "object",
+            "additionalProperties": {
+              "nullable": true
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "nullable": true
+            },
+            "minItems": 1
+          }
+        ]
+      },
+      "model": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "string",
+            "enum": [
+              "jev-latest",
+              "clef",
+              "clef-api"
+            ]
+          }
+        ]
+      },
+      "images": {
+        "type": "array",
+        "items": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 13631488,
+              "pattern": "^data:image\\/(?:png|jpeg|jpg);base64,[A-Za-z0-9+/]+=*$"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "content_type": {
+                  "type": "string",
+                  "enum": [
+                    "image/png",
+                    "image/jpeg",
+                    "image/jpg"
+                  ]
+                },
+                "base64": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 13631488,
+                  "pattern": "^[A-Za-z0-9+/]+=*$"
+                }
+              },
+              "required": [
+                "content_type",
+                "base64"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "minItems": 1,
+        "maxItems": 4
+      },
+      "questions": {
+        "type": "object",
+        "additionalProperties": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "noul"
+                  ]
+                },
+                "instructions": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "nullable": true
+                      }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "nullable": true
+                      },
+                      "minItems": 1
+                    }
+                  ]
+                },
+                "criteria": {
+                  "type": "object",
+                  "properties": {
+                    "true": {
+                      "type": "string"
+                    },
+                    "false": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "type",
+                "instructions"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "choice"
+                  ]
+                },
+                "instructions": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "nullable": true
+                      }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "nullable": true
+                      },
+                      "minItems": 1
+                    }
+                  ]
+                },
+                "criteria": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string",
+                    "nullable": true
+                  }
+                }
+              },
+              "required": [
+                "type",
+                "instructions",
+                "criteria"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "enum": [
+                    "score"
+                  ]
+                },
+                "instructions": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "nullable": true
+                      }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "nullable": true
+                      },
+                      "minItems": 1
+                    }
+                  ]
+                },
+                "criteria": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "minItems": 2
+                }
+              },
+              "required": [
+                "type",
+                "instructions",
+                "criteria"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "minProperties": 1
+      }
+    },
+    "required": [
+      "state",
+      "model",
+      "questions"
+    ],
+    "additionalProperties": false
+  }
+}
