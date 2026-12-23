@@ -4,7 +4,7 @@ const { resolveNotifications } = require('./accountSettingsPolicy');
 const categoryFor = data => data.event ? 'activities' : data.resource ? 'materials' : data.article ? 'news' : null;
 function notificationFilter(userId, settings = {}) {
   const filter = { recipient: userId };
-  if (settings.commentNotifications === false) filter._id = { $exists: false };
+  if (settings.commentNotifications === false) filter.type = 'assignment_opened';
   const prefs = resolveNotifications(settings.notifications);
   for (const [field, category] of [['article', 'news'], ['event', 'activities'], ['resource', 'materials']]) {
     if (!prefs[category]) filter[field] = null;

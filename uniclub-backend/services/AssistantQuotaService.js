@@ -1,11 +1,13 @@
 const {AsyncLocalStorage}=require('node:async_hooks');
-const {randomUUID}=require('node:crypto');
+const {randomUUID,createHash}=require('node:crypto');
 const mongoose=require('mongoose');
 const Quota=require('../models/AssistantQuota');
 const Usage=require('../models/AssistantUsage');
 const {AiError}=require('../utils/aiSecret');
 const LIMIT=100000, WINDOW_MS=24*60*60*1000;
 const context=new AsyncLocalStorage();
+// Stable provider-side isolation without sharing names, email or database IDs.
+function providerUserId(){const scope=context.getStore();return scope?`classhub_${createHash('sha256').update(String(scope.userId)).digest('hex')}`:undefined;}
 const bounded=query=>typeof query.maxTimeMS==='function'?query.maxTimeMS(5000):query;
 const unavailable=()=>new AiError('AI_QUOTA_UNAVAILABLE','暂时无法核实 AI 额度，请稍后重试。',503);
 // Old requests have no reliable reservation amount. Import only known usage;
@@ -133,4 +135,4 @@ async function reserveCompletion(messages,maxTokens){
     scope.totals.reported=scope.reportedCalls===scope.calls;
   }};
 }
-module.exports={AssistantQuotaService,withAssistantUsage,reserveCompletion,inputTokenUpperBound,quotaView,quotaError,LIMIT,WINDOW_MS};
+module.exports={AssistantQuotaService,withAssistantUsage,reserveCompletion,providerUserId,inputTokenUpperBound,quotaView,quotaError,LIMIT,WINDOW_MS};

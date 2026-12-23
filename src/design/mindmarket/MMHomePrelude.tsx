@@ -8,6 +8,8 @@ import { useHomeEntryAnimation } from '@/lib/homeEntry';
 import { MMRiveScene } from './MMRiveScene';
 import { mountReferenceRivePlayers } from './rive-player';
 import markup from './reference-home.html?raw';
+import { HERO_POSTER_URL } from './artworkAssets';
+const homeMarkup = markup.replace('/mindmarket/posters/hero.webp', HERO_POSTER_URL);
 import HomeNoticeBubbles from '@/components/home/HomeNoticeBubbles';
 import './reference.css';
 import './home.css';
@@ -66,7 +68,7 @@ export default function MMHomePrelude() {
     const href=anchor.getAttribute('href');if(!href?.startsWith('/')||href.startsWith('//'))return;
     event.preventDefault();navigate(href);
   };
-  return <><div ref={scope} className="mm-reference is-first-loaded" data-template="index" onClick={follow} dangerouslySetInnerHTML={{__html:markup}}/><HomeNoticeBubbles hostRef={scope}/></>;
+  return <><div ref={scope} className="mm-reference is-first-loaded" data-template="index" onClick={follow} dangerouslySetInnerHTML={{__html:homeMarkup}}/><HomeNoticeBubbles hostRef={scope}/></>;
 }
 
 export function MMHomeCallout(){

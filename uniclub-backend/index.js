@@ -218,6 +218,7 @@ console.log('✅ Admin router mounted at /api/admin');
 
 const quantificationRouter = require('./routes/quantificationRouter');
 app.use('/api/quantification', quantificationRouter);
+app.use('/api/assignments', require('./routes/assignmentRouter').router);
 
 // Manual class-fee receipts use private MongoDB Binary images.
 app.use('/api/fees', require('./routes/feesRouter'));

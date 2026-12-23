@@ -5,7 +5,9 @@
  * 因此公告是独立模型（Announcement），成员端在通知页顶部看到。
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { Bell, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
+import { Bell, Eye, Pencil, Pin, PinOff, Plus, Search, Trash2 } from 'lucide-react';
+import AnnouncementEditor from '@/components/announcements/AnnouncementEditor';
+import AnnouncementPopup from '@/components/announcements/AnnouncementPopup';
 import {
   createAnnouncement,
   deleteAnnouncement,
@@ -18,7 +20,7 @@ import {
   type AnnouncementOverview,
   type Paged,
 } from './adminApi';
-import { AdminButton, Badge, DataTable, EmptyState, ErrorState, Field, LoadingState, Modal, PageHeader, Pagination, Panel, SelectInput, Td, TextArea, TextInput, Th, Tr } from './components';
+import { AdminButton, Badge, DataTable, EmptyState, ErrorState, Field, LoadingState, Modal, PageHeader, Pagination, Panel, SelectInput, Td, TextInput, Th, Tr } from './components';
 import { validateAnnouncementForm } from './contentValidation';
 import { formatDate, toLocalInputValue } from './formatting';
 
@@ -36,6 +38,9 @@ const levelTone = (level: AnnouncementLevel) =>
 interface AnnouncementForm {
   title: string;
   body: string;
+  bodyFormat: 'plain' | 'markdown';
+  popupEnabled: boolean;
+  renewPopup: boolean;
   level: AnnouncementLevel;
   pinned: boolean;
   isPublished: boolean;
@@ -46,6 +51,9 @@ interface AnnouncementForm {
 const emptyForm = (): AnnouncementForm => ({
   title: '',
   body: '',
+  bodyFormat: 'markdown',
+  popupEnabled: false,
+  renewPopup: false,
   level: 'info',
   pinned: false,
   isPublished: true,
@@ -72,6 +80,7 @@ const AdminNotifications: React.FC = () => {
   const [deleting, setDeleting] = useState<AdminAnnouncement | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [busyId, setBusyId] = useState('');
+  const [previewOpen, setPreviewOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -112,6 +121,9 @@ const AdminNotifications: React.FC = () => {
     setForm({
       title: item.title,
       body: item.body,
+      bodyFormat: item.bodyFormat || 'plain',
+      popupEnabled: item.popupEnabled === true,
+      renewPopup: false,
       level: item.level,
       pinned: item.pinned,
       isPublished: item.isPublished,
@@ -133,6 +145,9 @@ const AdminNotifications: React.FC = () => {
     const payload: Record<string, unknown> = {
       title: form.title.trim(),
       body: form.body.trim(),
+      bodyFormat: form.bodyFormat,
+      popupEnabled: form.popupEnabled,
+      ...(editing && form.renewPopup ? { renewPopup: true } : {}),
       level: form.level,
       pinned: form.pinned,
       isPublished: form.isPublished,
@@ -199,7 +214,7 @@ const AdminNotifications: React.FC = () => {
     <>
       <PageHeader
         title="通知管理"
-        subtitle="发布班级公告，成员会在通知页看到"
+        subtitle="发布班级公告，设置访客首次进入网站时的公告弹窗"
         actions={
           <>
             <AdminButton variant="secondary" onClick={() => void load()} loading={loading}>
@@ -213,6 +228,11 @@ const AdminNotifications: React.FC = () => {
         }
       />
 
+      <section className="notice-admin-controls mb-6 flex flex-wrap items-center justify-between gap-4" aria-labelledby="popup-announcement-heading">
+        <div><h2 id="popup-announcement-heading" className="font-medium">把重要消息，放在进站第一眼。</h2>
+          <p>开启全站弹窗后，访客首次进入网站即可看到。关闭后不再弹出，公告仍可在公告列表中阅读。</p></div>
+        <AdminButton variant="secondary" onClick={() => { openCreate(); setForm({ ...emptyForm(), popupEnabled: true }); }}><Bell size={16}/>新建弹窗公告</AdminButton>
+      </section>
       {overview && (
         <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div className="glass-material glass-material--workspace p-5">
@@ -335,7 +355,8 @@ const AdminNotifications: React.FC = () => {
                     <Badge tone={levelTone(item.level)}>{LEVEL_LABEL[item.level]}</Badge>
                   </Td>
                   <Td>
-                    {item.isPublished ? <Badge tone="success">已发布</Badge> : <Badge tone="neutral">草稿</Badge>}
+                    <div className="flex flex-wrap gap-1">{item.isPublished ? <Badge tone="success">已发布</Badge> : <Badge tone="neutral">草稿</Badge>}
+                    {item.popupEnabled && <Badge tone="info">全站弹窗</Badge>}</div>
                   </Td>
                   <Td className="whitespace-nowrap text-xs text-muted-foreground">
                     {formatDate(item.publishedAt, true)}
@@ -383,10 +404,11 @@ const AdminNotifications: React.FC = () => {
       <Modal
         open={modalOpen}
         title={editing ? '编辑公告' : '发布公告'}
-        description="已发布的公告会立即出现在成员端通知页顶部。"
+        description="编辑正文与展示方式，可预览手机和电脑共用的公告弹窗。"
         onClose={() => setModalOpen(false)}
         footer={
           <>
+            <AdminButton variant="ghost" onClick={() => setPreviewOpen(true)}><Eye size={16}/>预览弹窗</AdminButton>
             <AdminButton variant="secondary" onClick={() => setModalOpen(false)}>
               取消
             </AdminButton>
@@ -407,14 +429,14 @@ const AdminNotifications: React.FC = () => {
             </Field>
           </div>
           <div className="sm:col-span-2">
-            <Field label="内容" required>
-              <TextArea
-                value={form.body}
-                onChange={(e) => setForm({ ...form, body: e.target.value })}
-                placeholder="写清楚时间、地点、需要准备什么"
-                className="min-h-[140px]"
-              />
-            </Field>
+            <span className="mb-1.5 block text-xs font-medium">内容 <span className="text-destructive">*</span></span>
+            <AnnouncementEditor value={form.body} format={form.bodyFormat} onChange={body => setForm(current => ({ ...current, body }))} onFormatChange={bodyFormat => setForm(current => ({ ...current, bodyFormat }))}/>
+          </div>
+          <div className="notice-admin-controls sm:col-span-2">
+            <label className="flex items-center justify-between gap-4 text-sm font-medium"><span>首次进入网站时弹出</span>
+              <input type="checkbox" role="switch" aria-label="首次进入网站时弹出" className="h-5 w-5" checked={form.popupEnabled} onChange={event => setForm({ ...form, popupEnabled: event.target.checked })}/></label>
+            <p>弹窗对全站访客（含未登录用户）可见，请发布适合公开展示的内容。同一浏览器关闭后不再自动弹出；同时开启多条时优先展示最新一条。草稿与过期公告不会弹出。</p>
+            {editing && form.popupEnabled && <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={form.renewPopup} onChange={event => setForm({ ...form, renewPopup: event.target.checked })}/>保存后再次提醒已读访客</label>}
           </div>
           <Field label="级别">
             <SelectInput
@@ -460,6 +482,13 @@ const AdminNotifications: React.FC = () => {
           {formError && <p className="text-xs text-destructive sm:col-span-2">{formError}</p>}
         </div>
       </Modal>
+
+      <AnnouncementPopup open={previewOpen} onClose={() => setPreviewOpen(false)} notice={{
+        _id: editing?.id || 'preview', title: form.title || '在这里，留一句班级的叮咛。',
+        body: form.body || '写下公告内容后，就可以在这里查看完整的展示效果。', bodyFormat: form.bodyFormat,
+        level: form.level, pinned: form.pinned, link: form.link, publishedAt: editing?.publishedAt || new Date().toISOString(),
+        expiresAt: null, popupVersion: editing?.popupVersion ?? 0,
+      }}/>
 
       <Modal
         open={Boolean(deleting)}

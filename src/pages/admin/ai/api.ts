@@ -1,5 +1,5 @@
 import api from '@/lib/axios';
-import { AiRequestError, postAiStream } from '@/lib/aiStream';
+import { AiRequestError, postAiStream, type AiStreamStatus } from '@/lib/aiStream';
 import type { AiGeneration, AiSettings, AiStatus, HistoryMessage, Scenario } from './types';
 
 export { AiRequestError } from '@/lib/aiStream';
@@ -21,12 +21,12 @@ export const testAiConnection = async (): Promise<{ message: string; elapsedMs: 
 
 // Fetch handles SSE in browsers; base URL/JWT are shared with the normal API
 // client. Images stay as File objects in this page's memory, never storage.
-export async function generateAi(payload: { scenario: Scenario; prompt: string; history: HistoryMessage[]; images: File[] }, signal: AbortSignal, onDelta: (text: string) => void): Promise<AiGeneration> {
+export async function generateAi(payload: { scenario: Scenario; prompt: string; history: HistoryMessage[]; images: File[] }, signal: AbortSignal, onDelta: (text: string) => void, onStatus?: (status: AiStreamStatus) => void): Promise<AiGeneration> {
   const body = new FormData();
   body.append('scenario', payload.scenario); body.append('prompt', payload.prompt); body.append('history', JSON.stringify(payload.history));
   payload.images.forEach(file => body.append('images', file));
   return postAiStream<AiGeneration>('/api/admin/ai/generate', body, {
-    signal, onDelta,
+    signal, onDelta, onStatus,
     forbiddenMessage: '此账号没有管理员权限。',
     tooLargeMessage: '上传内容过大，请缩小图片后重试。',
     validateResult: (value): value is AiGeneration => !!value && typeof value === 'object' && typeof (value as AiGeneration).answer === 'string',

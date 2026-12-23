@@ -26,6 +26,7 @@ const { escapeRegex, paginationOf, paged } = require('./admin/_shared');
 router.use(requireStaff);
 router.use((req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
 router.use('/quantification', require('./quantificationRouter').adminRouter);
+router.use('/assignments', require('./assignmentRouter').adminRouter);
 router.use('/fees', require('./feesRouter').adminRouter);
 router.use('/resource-quick-links', require('./resourceQuickLinksRouter').adminRouter);
 

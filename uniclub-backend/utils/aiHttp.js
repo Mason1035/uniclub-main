@@ -1,7 +1,8 @@
 const rateLimit = require('express-rate-limit');
 const { AiError } = require('./aiSecret');
 
-// One in-flight generation per authenticated account across both AI surfaces.
+// One in-flight generation per account on each surface. The admin workspace
+// must remain usable while the same account is asking the member assistant.
 // Like the existing limiter, this is process-local, not a distributed quota.
 const active = new Set();
 function createAiRateLimiter(limit, message = 'AI 请求次数较多，请稍后再试。') {
@@ -25,11 +26,11 @@ function sendAiError(res, error, streaming = false, mapError = defaultError) {
 
 // Shared SSE framing, heartbeat, deadline and disconnect cancellation. A race
 // releases resources even if an injected/upstream service ignores cancellation.
-function aiRequest(handler, { prepare, requestTimeoutMs = 240000, mapError = defaultError, releaseBody = false } = {}) {
+function aiRequest(handler, { prepare, requestTimeoutMs = 240000, mapError = defaultError, releaseBody = false, scope = 'member' } = {}) {
   return async (req, res) => {
-    const userId = String(req.user.userId);
-    if (active.has(userId)) return res.status(409).json({ error: '当前已有 AI 请求正在处理，请稍候。', code: 'AI_BUSY' });
-    active.add(userId);
+    const slot = `${scope}:${req.user.userId}`;
+    if (active.has(slot)) return res.status(409).json({ error: '当前入口已有 AI 请求正在处理，请稍候或停止后再试。', code: 'AI_BUSY' });
+    active.add(slot);
     const controller = new AbortController();
     let streaming = false, heartbeat, timedOut = false, rejectAbort;
     const cancelled = new Promise((_resolve, reject) => { rejectAbort = reject; });
@@ -66,7 +67,7 @@ function aiRequest(handler, { prepare, requestTimeoutMs = 240000, mapError = def
       else if (!controller.signal.aborted) sendAiError(res, error, streaming, mapError);
     } finally {
       clearTimeout(deadline); clearInterval(heartbeat);
-      controller.signal.removeEventListener('abort', onAbort); res.off('close', disconnect); active.delete(userId);
+      controller.signal.removeEventListener('abort', onAbort); res.off('close', disconnect); active.delete(slot);
       if (releaseBody) { req.body = undefined; req.files = undefined; }
       if (streaming && !res.destroyed && !res.writableEnded) res.end();
     }

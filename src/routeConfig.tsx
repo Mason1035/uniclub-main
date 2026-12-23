@@ -25,6 +25,7 @@ const pages = {
   RandomCallPage: lazy(() => import('./pages/RandomCallPage')),
   QuantificationPage: lazy(() => import('./pages/QuantificationPage')),
   FeesPage: lazy(() => import('./pages/FeesPage')),
+  AssignmentsPage: lazy(() => import('./pages/AssignmentsPage')),
 
 // ClassHub admin console (rendered outside the member-facing Layout)
   AdminGuard: lazy(() => import('./pages/admin/AdminGuard')),
@@ -42,6 +43,7 @@ const pages = {
   AdminFeedback: lazy(() => import('./pages/admin/AdminFeedback')),
   AdminQuantification: lazy(() => import('./pages/admin/AdminQuantification')),
   AdminFees: lazy(() => import('./pages/admin/AdminFees')),
+  AdminAssignments: lazy(() => import('./pages/admin/AdminAssignments')),
 
   NotFound: lazy(() => import('./pages/NotFound')),
 };
@@ -70,6 +72,7 @@ export const appRouteConfig = createRoutesFromElements(<>
         <Route path="feedback" element={<pages.AdminFeedback />} />
         <Route path="quantification" element={<pages.AdminQuantification />} />
         <Route path="fees" element={<pages.AdminFees />} />
+        <Route path="assignments" element={<pages.AdminAssignments />} />
       </Route>
 
       {/* ---------------- Member-facing app ---------------- */}
@@ -95,8 +98,9 @@ export const appRouteConfig = createRoutesFromElements(<>
       <Route path="/functions/random-call" element={<pages.RandomCallPage />} />
       <Route path="/quantification" element={<pages.QuantificationPage />} />
       <Route path="/fees" element={<pages.FeesPage />} />
+      <Route path="/assignments" element={<pages.AssignmentsPage />} />
       <Route path="/resources" element={<pages.ResourcesPage />} />
       <Route path="/auth" element={<pages.AuthPage />} />
+      <Route path="/llm-access" element={<pages.LlmAccessPage />} />
     <Route path="*" element={<pages.NotFound />} />
     </>);
-      <Route path="/llm-access" element={<pages.LlmAccessPage />} />

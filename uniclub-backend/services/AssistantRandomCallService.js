@@ -35,7 +35,7 @@ class AssistantRandomCallService{
     let rows;
     try{rows=await this.members(userId);}
     catch(error){
-      if(error.status===403)throw new AiError('FORBIDDEN','仅当前班级成员可以使用随机点名。',403);
+      if(error.status===403)throw new AiError('FORBIDDEN','仅当前班级成员或老师可以使用随机点名。',403);
       throw new AiError('RANDOM_CALL_UNAVAILABLE','暂时无法读取班级名单，请稍后重试。',503);
     }
     const seen=new Set(),pool=[];

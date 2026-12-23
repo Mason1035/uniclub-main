@@ -49,8 +49,23 @@ export default function NotificationsPage(){
       <ContentState illustration="announcement" loading={query.isLoading} error={items.length?undefined:query.error} empty={!items.length} emptyTitle="暂无新通知" onRetry={()=>void query.refetch()}>
         <div className="notification-list">{items.map(item=>{
           const target=notificationTarget(item);
+          const isAssignment=item.type==='assignment_opened';
           const articleTitle=typeof item.article==='object'&&item.article?.title;
-          return <ContentCard as="article" className="notification-entry" key={item._id}><div className="flex justify-between gap-3 flex-wrap"><h3 className="font-semibold">{item.actor?.displayName||item.actor?.name||'班级成员'}{({comment_reply:'回复了你的评论',comment_like:'赞了你的评论',comment_mention:'在评论中提到了你'} as Record<string,string>)[item.type]||'向你发送了新消息'}</h3><span className="entry-meta">{timeAgo(item.createdAt)}{!item.read&&<span className="status-label important">未读</span>}</span></div>{articleTitle&&<p className="text-sm mt-2">{articleTitle}</p>}{(item.comment?.content||item.comment?.text)&&<p className="entry-description">{item.comment.content||item.comment.text}</p>}<div className="notification-entry__actions">{target?<Link className="text-link min-h-11 text-sm" to={target} state={{referrer:'/notifications'}}>查看相关讨论 ↗</Link>:<span className="entry-meta">原内容已不可用或没有关联入口</span>}{!item.read&&<button className="text-link min-h-11 text-sm" disabled={!!pending} onClick={()=>void mark(item._id)}>{pending===item._id?'正在更新…':'标为已读'}</button>}</div></ContentCard>;
+          const actor=item.actor?.displayName||item.actor?.name||'班级成员';
+          const action=({comment_reply:'回复了你的评论',comment_like:'赞了你的评论',comment_mention:'在评论中提到了你'} as Record<string,string>)[item.type]||'向你发送了新消息';
+          const title=isAssignment ? item.assignmentTitle : articleTitle;
+          return <ContentCard as="article" className="notification-entry" key={item._id}>
+            <div className="flex justify-between gap-3 flex-wrap">
+              <h3 className="font-semibold">{isAssignment?'新作业已开放提交':actor+action}</h3>
+              <span className="entry-meta">{timeAgo(item.createdAt)}{!item.read&&<span className="status-label important">未读</span>}</span>
+            </div>
+            {title&&<p className="text-sm mt-2">{title}</p>}
+            {(item.comment?.content||item.comment?.text)&&<p className="entry-description">{item.comment.content||item.comment.text}</p>}
+            <div className="notification-entry__actions">
+              {target?<Link className="text-link min-h-11 text-sm" to={target} state={{referrer:'/notifications'}}>{isAssignment?'查看作业 ↗':'查看相关讨论 ↗'}</Link>:<span className="entry-meta">原内容已不可用或没有关联入口</span>}
+              {!item.read&&<button className="text-link min-h-11 text-sm" disabled={!!pending} onClick={()=>void mark(item._id)}>{pending===item._id?'正在更新…':'标为已读'}</button>}
+            </div>
+          </ContentCard>;
         })}</div>
       </ContentState>
       {items.length>0&&query.isError&&<p className="form-error" role="alert">{query.isFetchNextPageError?'后续通知未能加载，已显示的通知仍可查看。':'通知刷新失败，已显示的通知仍可查看。'}<button className="text-link min-h-11" onClick={()=>void (query.isFetchNextPageError?query.fetchNextPage():query.refetch())}>重新加载</button></p>}

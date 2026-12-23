@@ -109,7 +109,7 @@ class MemberAssistantService {
       check();await onStatus?.({phase:'answering',message:'正在整理回答…'});
       const context={PROFILE:{name:plainText(account.name||'同学').slice(0,100)},MEMORY:memory,SITE_SOURCES:site,WEB_SOURCES:external,webSearchRequested:input.webSearch,retrievedAt:new Date().toISOString(),notices:warnings};
       const messages=[{role:'system',content:SYSTEM},{role:'user',content:JSON.stringify(context)},...input.history,{role:'user',content:images.length?[{type:'text',text:input.prompt},...images]:input.prompt}];
-      const output=await this.assistant.completion(key,messages,{signal,onDelta,maxTokens:4096,reasoning:false,onUsage:usage=>this.usage.report(userId,requestId,usage)});
+      const output=await this.assistant.completion(key,messages,{signal,onDelta,onStatus,maxTokens:4096,reasoning:false,onUsage:usage=>this.usage.report(userId,requestId,usage)});
       check();
       if(output.truncated)warnings.push('回答达到长度上限，可能不完整。');
       return {answer:output.answer,sources:[...site,...external].map(({text,...source})=>({...source,snippet:text.slice(0,300)})),warning:warnings.join(' ')||null,usage:output.usage||normalizeUsage(null),requestId};

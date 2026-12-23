@@ -9,7 +9,7 @@ process.env.REQUIRE_ENROLLED_ROSTER = 'false';
 const UserSchema = require('../models/User');
 const { NOTIFICATION_DEFAULTS } = require('../utils/accountSettingsPolicy');
 const a = '111111111111111111111111', b = '222222222222222222222222', admin = '333333333333333333333333';
-let accounts, writes, notices, failDb, simulateRace, server, origin, images, selections;
+let accounts, writes, notices, assignments, failDb, simulateRace, server, origin, images, selections;
 const get = (row, path) => path.split('.').reduce((value, key) => value?.[key], row);
 const set = (row, path, value) => { const keys = path.split('.'); const last = keys.pop(); let target = row; for (const key of keys) target = target[key] ||= {}; target[last] = value; };
 const unset = (row, path) => { const keys = path.split('.'); const last = keys.pop(); let target = row; for (const key of keys) target = target?.[key]; if (target) delete target[last]; };
@@ -17,7 +17,7 @@ const matches = (row, filter) => Object.entries(filter).every(([key, value]) => 
   if (key === '$or') return value.some(condition => matches(row, condition));
   const actual = get(row, key);
   if (value instanceof RegExp) return value.test(actual || '');
-  if (value && typeof value === 'object') return Object.hasOwn(value, '$ne') ? actual !== value.$ne : Object.hasOwn(value, '$exists') ? (actual !== undefined) === value.$exists : false;
+  if (value && typeof value === 'object') return Object.hasOwn(value, '$ne') ? actual !== value.$ne : Object.hasOwn(value, '$exists') ? (actual !== undefined) === value.$exists : Object.hasOwn(value, '$in') && value.$in.includes(actual);
   return value === null ? actual == null : actual === value;
 });
 const query = value => ({ select(fields) { selections.push(fields); return this; }, lean() { return this; }, populate() { return this; }, sort() { return this; }, limit() { return this; }, skip() { return this; }, then(resolve, reject) { return (failDb ? Promise.reject(new Error('offline')) : Promise.resolve(value)).then(resolve, reject); } });
@@ -36,7 +36,18 @@ const userModel = {
 };
 function stub(name, exports) { const id = require.resolve(name); require.cache[id] = { id, filename: id, loaded: true, exports }; }
 stub('../models/User', userModel); stub('../models/EnrolledUser', { findOne: () => query(null) });
-stub('../models/Notification', { create: async data => { notices.push(data); return data; }, find: filter => query(notices.filter(row => matches(row, filter))), countDocuments: filter => query(notices.filter(row => matches(row, filter)).length) });
+stub('../models/Notification', {
+  create: async data => { notices.push(data); return data; },
+  distinct: (field, filter) => query(notices.filter(row => matches(row, filter)).map(row => row[field])),
+  find: filter => query(notices.filter(row => matches(row, filter))),
+  countDocuments: filter => query(notices.filter(row => matches(row, filter)).length),
+  async updateMany(filter, changes) {
+    for (const row of notices.filter(row => matches(row, filter))) update(row, changes);
+  },
+});
+stub('../models/Assignment', {
+  distinct: (field, filter) => query(assignments.filter(row => matches(row, filter)).map(row => row[field])),
+});
 const app = express(); app.use(express.json()); app.use('/api/users', require('../routes/userRouter')); app.use('/api/auth', require('../routes/authRouter')); app.use('/api/notifications', require('../routes/notificationRouter'));
 const { passwordChangeLimit, avatarUploadLimit } = require('../middleware/rateLimit');
 const { createUserNotification } = require('../utils/notificationPreferences');
@@ -53,7 +64,7 @@ before(async () => {
 after(async () => { await new Promise(resolve => server.close(resolve)); });
 beforeEach(() => {
   accounts = Object.fromEntries([a,b,admin].map((id,index) => [id, { _id:id, name:'真实姓名'+index, uniqueId:'AC-'+index, passwordHash:bcrypt.hashSync('Current-2026!',6), tokenVersion:0, isAdmin:id===admin, profile:{bio:''}, settings:{profileVisibility:'private'}, secret:'never-return' }]));
-  accounts[b].email='taken@example.test'; writes=[]; notices=[]; selections=[]; failDb=false;simulateRace=false;
+  accounts[b].email='taken@example.test'; writes=[]; notices=[]; assignments=[]; selections=[]; failDb=false;simulateRace=false;
   for (const id of [a,b,admin]) { passwordChangeLimit.resetKey(id);avatarUploadLimit.resetKey(id); }
 });
 const noSecrets = value => { const text=JSON.stringify(value); for (const key of ['passwordHash','secret','tokenVersion','verificationToken','sessionToken']) assert.equal(text.includes('"'+key+'"'),false); };
@@ -162,6 +173,22 @@ test('existing comment notices honor news, activity and material preferences',as
   accounts[a].settings.notifications={news:true,activities:false,materials:true};assert.ok(await createUserNotification({...data,article:'news'}));assert.equal(await createUserNotification({...data,event:'event'}),null);assert.ok(await createUserNotification({...data,resource:'resource'}));
   const list=await request('GET','/api/notifications');assert.equal(list.status,200);assert.equal(list.data.notifications.length,2);
   accounts[a].settings.notifications.news=false;assert.equal((await request('GET','/api/notifications')).data.notifications.length,1);assert.equal((await request('GET','/api/notifications/unread-count')).data.count,0);
+});
+test('assignment notices become visible and unread only after publication completes', async () => {
+  accounts[a].settings.commentNotifications = false;
+  assignments.push({ _id: 'aaaaaaaaaaaaaaaaaaaaaaaa', state: 'publishing' });
+  notices.push({ recipient: a, assignment: assignments[0]._id, type: 'assignment_opened', read: false });
+  assert.equal((await request('GET', '/api/notifications')).data.notifications.length, 0);
+  assert.equal((await request('GET', '/api/notifications/unread-count')).data.count, 0);
+  assert.equal((await request('PUT', '/api/notifications/read-all')).status, 200);
+  assert.equal(notices[0].read, false);
+  assignments[0].state = 'published';
+  assert.equal((await request('GET', '/api/notifications')).data.notifications.length, 1);
+  assert.equal((await request('GET', '/api/notifications/unread-count')).data.count, 1);
+  assert.equal((await request('PUT', '/api/notifications/read-all')).status, 200);
+  assert.equal((await request('GET', '/api/notifications/unread-count')).data.count, 0);
+  assignments[0].state = 'deleting';
+  assert.equal((await request('GET', '/api/notifications')).data.notifications.length, 0);
 });
 for(const type of ['image/jpeg','image/png','image/webp'])test('avatar '+type+' is validated, reduced and stored only on the owner',async()=>{
   const form=new FormData();form.append('avatar',new Blob([images[type]],{type}),'avatar');const result=await request('POST','/api/users/avatar',a,form);assert.equal(result.status,200);assert.equal(result.data.avatar.contentType,'image/webp');const bytes=Buffer.from(result.data.avatar.data.split(',')[1],'base64');const metadata=await sharp(bytes).metadata();assert.equal(metadata.width,256);assert.equal(metadata.height,256);assert.equal(accounts[b].profile.avatar,undefined);noSecrets(result.data);

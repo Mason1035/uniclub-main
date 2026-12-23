@@ -18,7 +18,7 @@ function newsError(error) {
     QUESTION_TOO_LONG: ['问题最多 1000 字，请缩短后再发送。', 400],
   };
   if (Object.hasOwn(input, code)) return new AiError(code, ...input[code]);
-  if (code === 'AI_QUOTA_EXCEEDED' || code === 'AI_QUOTA_UNAVAILABLE') return error;
+  if (['AI_QUOTA_EXCEEDED', 'AI_QUOTA_UNAVAILABLE', 'AI_QUEUE_FULL', 'AI_QUEUE_TIMEOUT'].includes(code)) return error;
   if (code === 'CANCELLED') return new AiError(code, '请求已取消。', 499);
   if (code === 'PROVIDER_RATE_LIMIT') return new AiError(code, 'AI 请求较多，请稍后再试。', 429);
   if (code === 'PROVIDER_TIMEOUT') return new AiError(code, 'AI 回答超时，请稍后再试。', 504);

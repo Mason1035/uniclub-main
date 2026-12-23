@@ -4,6 +4,7 @@ const { AiError, encrypt, decrypt } = require('../utils/aiSecret');
 const { SCENARIOS, EXAMPLES, systemPrompt } = require('../utils/aiPrompts');
 const { LIMITS, validateInput, imageParts, parseStructured } = require('../utils/aiValidation');
 const { NEWS_SYSTEM, NEWS_LIMITS, clip, plainText, validateQuestion, shouldReason, shouldSearch, sensitiveRequest, safeSources, boundedHistory, buildNewsContext } = require('../utils/newsAiContext');
+const { completionScheduler } = require('../utils/aiConcurrency');
 
 const MODEL = 'deepseek-flash';
 const BASE_URL = 'https://api.deepseek.com';
@@ -57,8 +58,9 @@ function completionDelay(ms, signal) {
 }
 
 class DeepSeekAssistant {
-  constructor({ settingsModel = AiSettings, httpClient } = {}) {
+  constructor({ settingsModel = AiSettings, httpClient, scheduler = completionScheduler } = {}) {
     this.settings = settingsModel;
+    this.scheduler = scheduler;
     this.http = httpClient || axios.create({ baseURL: BASE_URL, proxy: false, timeout: 120000, maxRedirects: 0, maxContentLength: 1024 * 1024, maxBodyLength: 20 * 1024 * 1024 });
   }
   async getSettings() { return publicSettings(await this.settings.findById('deepseek').lean()); }
@@ -81,10 +83,10 @@ class DeepSeekAssistant {
     if (!doc?.configured) throw new AiError('NOT_CONFIGURED', '尚未配置 DeepSeek API Key，请先配置密钥。', 503);
     return decrypt(doc.secret);
   }
-  async completion(key, messages, { json = false, onDelta, onUsage, signal, maxTokens = 4096, reasoning = false,
+  async completion(key, messages, { json = false, onDelta, onUsage, onStatus, signal, maxTokens = 4096, reasoning = false,
     reasoningEffort = 'low', retries = 0, allowReasoningFallback = true,
     _attempt = 0, _omitThinking = false, _omitEffort = false } = {}) {
-    let response, allocation, usage = normalizeUsage(null);
+    let response, allocation, release, usage = normalizeUsage(null);
     const captureUsage = async value => {
       const next = normalizeUsage(value);
       if (!next.reported || usage.reported) return;
@@ -93,9 +95,18 @@ class DeepSeekAssistant {
       await onUsage?.(next);
     };
     try {
-      allocation = await require('./AssistantQuotaService').reserveCompletion(messages, maxTokens);
+      const queued = this.scheduler.busy;
+      if (queued) await onStatus?.({ phase: 'queued', message: '当前使用人数较多，正在排队，请稍候；也可以停止等待。' });
+      release = await this.scheduler.acquire({ signal });
+      if (signal?.aborted) throw new AiError('CANCELLED', '请求已取消。', 499);
+      if (queued) await onStatus?.({ phase: 'answering', message: '已结束排队，正在生成回答…' });
+      const { reserveCompletion, providerUserId } = require('./AssistantQuotaService');
+      allocation = await reserveCompletion(messages, maxTokens);
+      if (signal?.aborted) throw new AiError('CANCELLED', '请求已取消。', 499);
+      const userId = providerUserId();
       response = await this.http.post('/chat/completions', {
         model: MODEL, messages, max_tokens: allocation?.maxTokens ?? maxTokens,
+        ...(userId && { user_id: userId }),
         ...(!_omitThinking && { thinking: { type: reasoning ? 'enabled' : 'disabled' } }),
         ...(reasoning && !_omitEffort && { reasoning_effort: ['low', 'high', 'max'].includes(reasoningEffort) ? reasoningEffort : 'low' }),
         ...(json && { response_format: { type: 'json_object' } }),
@@ -152,9 +163,11 @@ class DeepSeekAssistant {
     } catch (error) {
       // axios errors contain headers and image bodies: never log/serialize them.
       response?.data?.destroy?.(); error.response?.data?.destroy?.();
+      // A retry must rejoin the queue without holding its previous permit.
+      release?.(); release = undefined;
       const safe = providerError(error);
       const rejected = allowReasoningFallback && reasoning && rejectedThinkingOption(error);
-      const options = { json, onDelta, onUsage, signal, maxTokens, reasoning, reasoningEffort, retries, allowReasoningFallback,
+      const options = { json, onDelta, onUsage, onStatus, signal, maxTokens, reasoning, reasoningEffort, retries, allowReasoningFallback,
         _attempt: _attempt + 1, _omitThinking, _omitEffort };
       // Never retry a streamed answer; emitted text cannot be safely replayed.
       // Both normal retries and capability fallback share a total two-call cap.
@@ -168,18 +181,20 @@ class DeepSeekAssistant {
         return this.completion(key, messages, options);
       }
       throw safe;
+    } finally {
+      release?.();
     }
   }
 
   // A shared structured completion for existing/new Assistant workflows. Keys,
   // model, provider HTTP, thinking, retry and error mapping stay in this client.
-  async structured(messages, { signal, reasoning = false, reasoningEffort = 'low', maxTokens = 4096, retries = 1 } = {}) {
+  async structured(messages, { signal, onStatus, reasoning = false, reasoningEffort = 'low', maxTokens = 4096, retries = 1 } = {}) {
     if (!Array.isArray(messages) || !messages.length || messages.length > 30 ||
         messages.some(message => !['system', 'user', 'assistant'].includes(message?.role) || typeof message.content !== 'string') ||
         messages.reduce((bytes, message) => bytes + Buffer.byteLength(message.content, 'utf8'), 0) > 96 * 1024) {
       throw new AiError('AI_INVALID_RESPONSE', 'AI 结构化请求超出允许范围。', 400);
     }
-    const output = await this.completion(await this.apiKey(), messages, { json: true, signal,
+    const output = await this.completion(await this.apiKey(), messages, { json: true, signal, onStatus,
       reasoning, reasoningEffort, maxTokens: Number.isFinite(Number(maxTokens)) ? Math.min(8192, Math.max(128, Math.floor(Number(maxTokens)))) : 4096, retries });
     if (output.truncated) throw new AiError('AI_INVALID_RESPONSE', 'AI 返回内容未完整，请稍后重试。', 502);
     let parsed;
@@ -243,12 +258,12 @@ class DeepSeekAssistant {
       { role: 'user', content: JSON.stringify({ ARTICLE_CONTEXT: context, EXTERNAL_REFERENCES: references, retrievedAt: references.length ? new Date().toISOString() : null, searchNotice: warning }) },
       ...recent, { role: 'user', content: question },
     ];
-    const result = await this.completion(key, messages, { signal, onDelta, reasoning, maxTokens: reasoning ? 8192 : 4096 });
+    const result = await this.completion(key, messages, { signal, onDelta, onStatus, reasoning, maxTokens: reasoning ? 8192 : 4096 });
     checkActive();
     if (result.truncated) warning = [warning, 'AI 回答达到长度上限，可能不完整。'].filter(Boolean).join(' ');
     return { answer: result.answer, sources, warning, reasoning, usedWebSearch: references.length > 0, elapsedMs: Date.now() - started };
   }
-  async generate(body, files, { onDelta, signal } = {}) {
+  async generate(body, files, { onDelta, onStatus, signal } = {}) {
     const started = Date.now(), input = validateInput(body);
     const parts = await imageParts(files), key = await this.apiKey();
     const messages = [
@@ -256,7 +271,7 @@ class DeepSeekAssistant {
       { role: 'user', content: parts.length ? [{ type: 'text', text: input.prompt }, ...parts] : input.prompt },
     ];
     const json = Boolean(EXAMPLES[input.scenario]);
-    const first = await this.completion(key, messages, { json, onDelta, signal });
+    const first = await this.completion(key, messages, { json, onDelta, onStatus, signal });
     let structured = null, answer = first.answer, warning = first.truncated ? 'AI 回答达到长度上限，可能不完整。' : null;
     if (json) {
       try {
@@ -267,7 +282,7 @@ class DeepSeekAssistant {
           const repaired = await this.completion(key, [...messages,
             { role: 'assistant', content: answer },
             { role: 'user', content: '上一条未符合要求。请按照 system 中的 JSON 结构修复一次，字段必须完整且类型正确，遵守字数上限；未知信息留空，不能增加事实，只返回 json。' },
-          ], { json: true, signal });
+          ], { json: true, onStatus, signal });
           if (repaired.truncated) throw new Error('Truncated');
           structured = parseStructured(input.scenario, repaired.answer);
           answer = repaired.answer; warning = null;

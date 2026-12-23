@@ -44,6 +44,7 @@ export default function AdminAi() {
   const [images, setImages] = useState<InputImage[]>([]), [history, setHistory] = useState<HistoryMessage[]>([]);
   const [result, setResult] = useState<AiGeneration | null>(null), [draft, setDraft] = useState<PublishDraft | null>(null), [live, setLive] = useState('');
   const [running, setRunning] = useState(false), [error, setError] = useState(''), [publishError, setPublishError] = useState('');
+  const [streamStatus, setStreamStatus] = useState('');
   const [version, setVersion] = useState(0), [published, setPublished] = useState<(PublishedRecord & { version: number }) | null>(null);
   const [confirm, setConfirm] = useState<{ draft: PublishDraft; version: number } | null>(null), [publishing, setPublishing] = useState(false);
   const [lastRequest, setLastRequest] = useState<{ prompt: string; history: HistoryMessage[] } | null>(null);
@@ -99,10 +100,10 @@ export default function AdminAi() {
     const controller = new AbortController(); requestRef.current = controller; requestBusy.current = true;
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; controller.abort(); }, 250000);
-    setRunning(true); setError(''); setPublishError(''); setLive(''); setConfirm(null);
+    setRunning(true); setError(''); setPublishError(''); setLive(''); setStreamStatus(''); setConfirm(null);
     setLastRequest({ prompt: input, history: baseHistory });
     try {
-      const generated = await generateAi({ scenario, prompt: input, history: baseHistory, images: images.map(image => image.file) }, controller.signal, text => { if (alive.current) setLive(value => value + text); });
+      const generated = await generateAi({ scenario, prompt: input, history: baseHistory, images: images.map(image => image.file) }, controller.signal, text => { if (alive.current) setLive(value => value + text); }, value => { if (alive.current) setStreamStatus(value.message); });
       if (!alive.current) return;
       setResult(generated); setDraft(toPublishDraft(generated)); setPublished(null); setVersion(v => v + 1);
       setHistory(capHistory([...baseHistory, { role: 'user', content: input }, { role: 'assistant', content: generated.answer }]));
@@ -113,7 +114,7 @@ export default function AdminAi() {
       setError(controller.signal.aborted ? timedOut ? 'AI 请求超时，请稍后重试。' : '已停止生成，保留上一版结果。' : aiErrorMessage(e));
     } finally {
       clearTimeout(timer); requestBusy.current = false; requestRef.current = null;
-      if (alive.current) setRunning(false);
+      if (alive.current) { setRunning(false); setStreamStatus(''); }
     }
   };
   const revise = () => {
@@ -162,8 +163,8 @@ export default function AdminAi() {
         <div className="mt-5 flex flex-wrap gap-2"><AdminButton loading={running} disabled={unavailable || publishing || (!prompt.trim() && !images.length)} onClick={() => void run()}><Send className="h-4 w-4" />{running ? '正在生成' : '生成'}</AdminButton>{running && <AdminButton variant="secondary" onClick={() => requestRef.current?.abort()}>停止生成</AdminButton>}</div>
         <p className="mt-4 text-xs text-muted-foreground">对话保留在当前页面中，刷新或“新对话”会清空。</p>
       </Panel>
-      <Panel title={running ? active?.publishType ? '发布预览' : 'AI 回答' : draft ? '发布预览' : 'AI 回答'} description={running ? '正在接收 DeepSeek 内容…' : result ? `耗时 ${(result.elapsedMs / 1000).toFixed(1)} 秒 · 可继续修改` : '生成后在这里检查结果'} actions={result && !running ? <><AdminButton variant="secondary" disabled={publishing} onClick={() => void copy()}><Copy className="h-4 w-4" />复制全文</AdminButton><AdminButton variant="secondary" disabled={unavailable || publishing} onClick={() => void run(lastRequest?.prompt || prompt, lastRequest?.history || [])}><RotateCcw className="h-4 w-4" />重新生成</AdminButton></> : undefined}>
-        {running ? <div aria-live="polite" aria-busy="true" className="max-h-[600px] overflow-auto"><p className="mb-4 text-xs text-muted-foreground">{active?.publishType ? '内容正在逐步生成，完成后可检查、修改并确认发布。' : '回答正在逐步显示。'}</p>{live ? active?.publishType ? <StreamingPreview scenario={scenario} text={live} /> : <Answer text={live} /> : <p className="py-8 text-sm text-muted-foreground">正在生成…</p>}</div> : result ? <>
+      <Panel title={running ? active?.publishType ? '发布预览' : 'AI 回答' : draft ? '发布预览' : 'AI 回答'} description={running ? streamStatus || '正在接收 DeepSeek 内容…' : result ? `耗时 ${(result.elapsedMs / 1000).toFixed(1)} 秒 · 可继续修改` : '生成后在这里检查结果'} actions={result && !running ? <><AdminButton variant="secondary" disabled={publishing} onClick={() => void copy()}><Copy className="h-4 w-4" />复制全文</AdminButton><AdminButton variant="secondary" disabled={unavailable || publishing} onClick={() => void run(lastRequest?.prompt || prompt, lastRequest?.history || [])}><RotateCcw className="h-4 w-4" />重新生成</AdminButton></> : undefined}>
+        {running ? <div aria-live="polite" aria-busy="true" className="max-h-[600px] overflow-auto"><p className="mb-4 text-xs text-muted-foreground">{active?.publishType ? '内容正在逐步生成，完成后可检查、修改并确认发布。' : '回答正在逐步显示。'}</p>{live ? active?.publishType ? <StreamingPreview scenario={scenario} text={live} /> : <Answer text={live} /> : <p className="py-8 text-sm text-muted-foreground">{streamStatus || '正在生成…'}</p>}</div> : result ? <>
           {result.warning && <p className="mb-4 border-l-2 border-destructive pl-3 text-sm text-destructive" role="alert">{result.warning}</p>}
           {draft ? <>
             <p className="mb-5 text-xs text-muted-foreground">检查并修改以下字段，确认后发布到{PUBLICATION_LABELS[draft.kind]}。缺失的事实需要手动补充。</p>

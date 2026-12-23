@@ -1,11 +1,13 @@
 import LiquidGlass from '../LiquidGlass';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Pin } from 'lucide-react';
 import type { Announcement } from '../../lib/announcementMeta';
 import { announcementLevel } from '../../lib/announcementMeta';
 import { formatDate } from '../../lib/contentFormat';
 import Illustration from '../Illustration';
+const RichBody = lazy(() => import('../announcements/AnnouncementBody'));
+const FormattedBody = ({ body }: { body: string }) => <Suspense fallback={<p>{body}</p>}><RichBody body={body} format="markdown"/></Suspense>;
 
 const REVEAL_DURATION = 240;
 
@@ -19,7 +21,7 @@ function linkedBody(body: string) {
   );
 }
 
-function AnnouncementPreview({ body, link }: Pick<Announcement, 'body' | 'link'>) {
+function AnnouncementPreview({ body, link, bodyFormat }: Pick<Announcement, 'body' | 'link' | 'bodyFormat'>) {
   const [expanded, setExpanded] = useState(false);
   const bodyId = useId();
   const viewport = useRef<HTMLDivElement>(null);
@@ -50,7 +52,7 @@ function AnnouncementPreview({ body, link }: Pick<Announcement, 'body' | 'link'>
 
   return <>
     <div id={bodyId} ref={viewport} className="announcement-preview" data-expanded={expanded}>
-      <p>{expanded ? linkedBody(body) : body}</p>
+      {bodyFormat === 'markdown' ? <FormattedBody body={body}/> : <p>{expanded ? linkedBody(body) : body}</p>}
     </div>
     <div className="announcement-preview__actions">
       <button type="button" className="text-link" aria-expanded={expanded} aria-controls={bodyId} onClick={toggle}>
@@ -71,8 +73,8 @@ export default function AnnouncementCard({announcement,clampBody=false}: {announ
     <div data-pet-avoid>
       <div className="flex items-center gap-2"><span className={`status-label ${announcement.level}`}>{announcementLevel(announcement.level).label}</span>{announcement.pinned && <span className="entry-meta"><Pin size={13}/>置顶</span>}</div>
       <h3>{announcement.title}</h3>
-      {clampBody ? <AnnouncementPreview key={announcement._id} body={announcement.body} link={announcement.link}/> : <>
-        <p>{announcement.body}</p>
+      {clampBody ? <AnnouncementPreview key={announcement._id} body={announcement.body} link={announcement.link} bodyFormat={announcement.bodyFormat}/> : <>
+        {announcement.bodyFormat === 'markdown' ? <FormattedBody body={announcement.body}/> : <p>{announcement.body}</p>}
         {announcement.link && (/^https?:\/\//i.test(announcement.link) ? <a className="text-link min-h-11 inline-flex items-center text-sm" href={announcement.link} target="_blank" rel="noopener noreferrer">查看相关链接 ↗</a> : announcement.link.startsWith('/') && !announcement.link.startsWith('//') ? <Link className="text-link min-h-11 inline-flex items-center text-sm" to={announcement.link}>查看相关内容 →</Link> : null)}
       </>}
     </div>

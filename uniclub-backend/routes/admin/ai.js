@@ -39,7 +39,7 @@ function createAiRouter({ assistant = new DeepSeekAssistant(), requestTimeoutMs 
       } catch (error) { reject(error); }
     });
   });
-  router.post('/generate', generationLimit, aiRequest(async (req, options) => {const scoped=await withUsage(req.user.userId,()=>assistant.generate(req.body, req.files, options),{source:'admin'});return {...scoped.result,usage:scoped.usage,quota:scoped.quota};}, { prepare, requestTimeoutMs, releaseBody: true }));
+  router.post('/generate', generationLimit, aiRequest(async (req, options) => {const scoped=await withUsage(req.user.userId,()=>assistant.generate(req.body, req.files, options),{source:'admin'});return {...scoped.result,usage:scoped.usage,quota:scoped.quota};}, { prepare, requestTimeoutMs, releaseBody: true, scope: 'admin' }));
   return router;
 }
 module.exports = createAiRouter();

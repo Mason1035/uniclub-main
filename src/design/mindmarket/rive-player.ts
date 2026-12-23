@@ -1,4 +1,5 @@
 import { gsap } from '@/lib/gsap';
+import { HERO_POSTER_URL, RIVE_WASM_URL, riveAssetUrl } from './artworkAssets';
 
 type RiveInput = { name: string; value: boolean | number };
 export type RiveInstance = {
@@ -22,7 +23,7 @@ export function loadRiveRuntime(): Promise<RiveRuntime> {
   if (!runtimePromise) {
     runtimePromise = import('./rive-runtime.js').then(module => {
       const runtime = module.r as RiveRuntime;
-      runtime.RuntimeLoader.setWasmUrl(`${import.meta.env.BASE_URL}mindmarket/wasm/rive.wasm`);
+      runtime.RuntimeLoader.setWasmUrl(RIVE_WASM_URL);
       return runtime;
     }).catch(error => {
       runtimePromise = undefined;
@@ -53,6 +54,8 @@ const localAsset = (path: string) => `${import.meta.env.BASE_URL}mindmarket/${pa
 /** The poster is an original MindMarket illustration already saved locally.
  * It is decorative artwork, never a stand-in for a member's photograph. */
 function createPoster(host: HTMLElement, source?: string) {
+  const existing = host.querySelector<HTMLDivElement>(':scope > .mm-rive-poster');
+  if (existing) return existing;
   const layer = document.createElement('div');
   layer.className = 'mm-rive-poster';
   layer.setAttribute('aria-hidden', 'true');
@@ -63,7 +66,8 @@ function createPoster(host: HTMLElement, source?: string) {
   const image = document.createElement('img');
   image.alt = '';
   image.decoding = 'async';
-  image.loading = 'lazy';
+  image.loading = source === HERO_POSTER_URL ? 'eager' : 'lazy';
+  image.fetchPriority = source === HERO_POSTER_URL ? 'high' : 'low';
   image.draggable = false;
   image.src = source || localAsset('posters/character.webp');
   Object.assign(image.style, {
@@ -99,7 +103,9 @@ export function mountRivePlayer({
   // Cursor inputs are owned below, so runtime-native listeners cannot keep
   // responding to pointer events after motion has been disabled.
   canvas.style.pointerEvents = 'none';
-  const fallback = createPoster(host, poster);
+  const hero = src.endsWith('/hero_animation.riv');
+  const fallback = createPoster(host, poster || (hero ? HERO_POSTER_URL : undefined));
+  const posterImage = fallback.querySelector('img');
   let disposed = false;
   let reduced = motion.matches;
   let near = false;
@@ -242,8 +248,9 @@ export function mountRivePlayer({
   const scheduleResize = () => {
     if (!disposed && ready && !resizeFrame) resizeFrame = requestAnimationFrame(resize);
   };
+  const showingHeroPreview = () => hero && !ready && visible && eligible() && !!posterImage?.complete && !!posterImage.naturalWidth;
   const revealOnce = () => {
-    if (!reveal || revealed || !animating()) return;
+    if (!reveal || revealed || (!animating() && !showingHeroPreview())) return;
     revealed = true;
     revealContext = gsap.context(() => {
       revealTween = gsap.fromTo(revealTarget, { scale: .75, y: 100, opacity: 0 }, {
@@ -262,7 +269,7 @@ export function mountRivePlayer({
     state('loading');
     // A slow or failed WASM/.riv never blocks text, menus, navigation or forms.
     timeout = setTimeout(() => fail(current), 12000);
-    const file = fetch(src, { signal }).then(response => {
+    const file = fetch(riveAssetUrl(src), { signal }).then(response => {
       if (!response.ok) throw new Error('Rive artwork unavailable');
       return response.arrayBuffer();
     });
@@ -318,7 +325,9 @@ export function mountRivePlayer({
       revealTween?.resume();
     } else {
       stopPlayer();
-      revealTween?.pause();
+      // The real hero preview can enter while WASM initializes in the background.
+      if (showingHeroPreview()) { revealOnce(); revealTween?.resume(); }
+      else revealTween?.pause();
       if (reduced) {
         restoreReveal();
         state('reduced');
@@ -344,6 +353,7 @@ export function mountRivePlayer({
     scheduleResize();
   };
   const onContextLost = (event: Event) => { event.preventDefault(); fail(generation); };
+  posterImage?.addEventListener('load', sync);
   state(reduced ? 'reduced' : 'pending');
   if (hasIntersectionObserver) {
     nearObserver = new IntersectionObserver(entries => {
@@ -390,6 +400,7 @@ export function mountRivePlayer({
       cancelAnimationFrame(resizeFrame);
       destroyPlayer();
       restoreReveal();
+      posterImage?.removeEventListener('load', sync);
       fallback.remove();
       canvas.style.visibility = saved.visibility;
       canvas.style.pointerEvents = saved.pointerEvents;

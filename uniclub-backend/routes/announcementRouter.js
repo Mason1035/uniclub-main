@@ -10,6 +10,7 @@ const shape = (doc) => ({
   _id: doc._id,
   title: doc.title,
   body: doc.body,
+  bodyFormat: doc.bodyFormat || 'plain',
   level: doc.level,
   pinned: doc.pinned === true,
   link: doc.link || '',
@@ -52,6 +53,22 @@ router.get('/', async (req, res) => {
   } catch (error) {
     console.error('Error fetching announcements:', error);
     res.status(500).json({ error: 'Failed to fetch announcements' });
+  }
+});
+
+// Public bootstrap exposes only an explicitly opted-in, currently published
+// announcement. Never return author/contact details or management settings.
+router.get('/popup', async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    const now = new Date();
+    const doc = await Announcement.findOne({
+      popupEnabled: true, isPublished: true, publishedAt: { $lte: now },
+      $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }],
+    }).sort({ publishedAt: -1, _id: -1 }).lean();
+    return res.json({ success: true, announcement: doc ? { ...shape(doc), popupVersion: doc.popupVersion ?? 0 } : null });
+  } catch {
+    return res.status(503).json({ error: '全站公告暂时无法读取。' });
   }
 });
 

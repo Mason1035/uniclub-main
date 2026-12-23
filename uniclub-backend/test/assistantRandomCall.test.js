@@ -4,6 +4,7 @@ const express=require('express');
 const jwt=require('jsonwebtoken');
 process.env.JWT_SECRET='isolated-assistant-random-call-only';
 const member='111111111111111111111111',admin='222222222222222222222222',outside='333333333333333333333333';
+const teacher='888888888888888888888888';
 let accounts,roster,reads,randomCalls;
 function query(value){return{select(fields){reads.push(fields);return this;},sort(){return this;},lean:async()=>typeof value==='function'?value():value};}
 const users={findById:id=>query(()=>accounts[id]||null),find:filter=>query(()=>Object.values(accounts).filter(row=>row.isEnrolled===filter.isEnrolled&&filter.uniqueId.$in.includes(row.uniqueId)))};
@@ -21,6 +22,7 @@ beforeEach(()=>{accounts={
  [member]:{_id:member,name:'张同学',uniqueId:'student',isEnrolled:true,role:'student',tokenVersion:0,email:'private@invalid.test',passwordHash:'never-return'},
  [admin]:{_id:admin,name:'李同学',uniqueId:'student-admin',isEnrolled:true,role:'admin',tokenVersion:0,profile:{avatar:{data:'private-image'}}},
  [outside]:{_id:outside,name:'外部管理员',uniqueId:'outsider',isEnrolled:true,role:'admin',tokenVersion:0},
+ [teacher]:{_id:teacher,name:'任课老师',uniqueId:'teacher',isEnrolled:false,role:'teacher',tokenVersion:0},
 };roster=['student','student-admin'];reads=[];randomCalls=0;});
 test('recognizes explicit natural Chinese draw commands and bounded counts',()=>{
  for(const prompt of ['随机抽一个人','随机抽取一名同学','请帮我随机抽一位同学。','帮我随机点名','随机点名','抽一个同学','再抽一个','从全班中随机抽一个人'])assert.equal(parseRandomCallCommand(prompt).count,1,prompt);
@@ -32,13 +34,19 @@ test('instructions inside quotes, explanations, memory, documents and history ar
 });
 test('draws from the existing current member pool, including student administrators, without replacement',async()=>{
  const result=await draw.draw(member,2);assert.deepEqual(result.names,['李同学','张同学']);assert.equal(result.poolSize,2);assert.equal(randomCalls,2);
- assert.ok(reads.includes('uniqueId isEnrolled'));assert.ok(reads.includes('_id name profile.avatar.contentType'));
+ assert.ok(reads.includes('uniqueId isEnrolled role'));assert.ok(reads.includes('_id name profile.avatar.contentType'));
  assert.equal(JSON.stringify(result).includes('never-return'),false);assert.equal(JSON.stringify(result).includes('private@'),false);assert.equal(JSON.stringify(result).includes('private-image'),false);
 });
 test('roster removal and unenrollment apply immediately even to a student administrator',async()=>{
  await draw.draw(admin,1);roster=['student'];await assert.rejects(draw.draw(admin,1),error=>error.status===403);
  accounts[member].isEnrolled=false;await assert.rejects(draw.draw(member,1),error=>error.status===403);
  await assert.rejects(draw.draw(outside,1),error=>error.status===403);
+});
+test('a teacher outside the student roster can draw through the member assistant without being selected',async()=>{
+ const result=await service.chat(teacher,{prompt:'随机抽取两名同学'});
+ assert.equal(result.localAction,'random_call');assert.match(result.answer,/张同学/);assert.match(result.answer,/李同学/);
+ assert.equal(result.answer.includes('任课老师'),false);assert.deepEqual(result.usage,localUsage);
+ accounts[teacher].role='student';await assert.rejects(draw.draw(teacher,1),error=>error.status===403);
 });
 test('empty pools and excess requested counts never invent or repeat names',async()=>{
  await assert.rejects(draw.draw(member,3),error=>error.code==='DRAW_COUNT_EXCEEDS_POOL');
@@ -68,6 +76,15 @@ async function post(id,body,accept='application/json'){
 test('the existing authenticated chat route handles both JSON and SSE draws',async()=>{
  const response=await post(member,{prompt:'随机抽一个人'});assert.equal(response.status,200);assert.equal(JSON.parse(response.text).localAction,'random_call');
  const stream=await post(admin,{prompt:'随机抽取两名同学'},'text/event-stream');assert.equal(stream.status,200);assert.match(stream.text,/event: status/);assert.match(stream.text,/event: delta/);assert.match(stream.text,/event: result/);assert.match(stream.text,/李同学/);assert.match(stream.text,/张同学/);assert.match(stream.headers.get('cache-control'),/no-store/);
+});
+test('the chat endpoint permits stored teachers with JSON and SSE, then denies a revoked teacher',async()=>{
+ for(const accept of ['application/json','text/event-stream']){
+  const response=await post(teacher,{prompt:'随机抽取两名同学'},accept);
+  assert.equal(response.status,200);assert.match(response.text,/李同学/);assert.match(response.text,/张同学/);
+  assert.equal(response.text.includes('任课老师'),false);
+ }
+ accounts[teacher].role='student';
+ assert.equal((await post(teacher,{prompt:'随机抽一个人'})).status,403);
 });
 test('guests, outside administrators and caller-supplied user ids cannot draw from the roster',async()=>{
  assert.equal((await post(null,{prompt:'随机抽一个人'})).status,401);

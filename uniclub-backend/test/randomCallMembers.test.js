@@ -8,6 +8,7 @@ process.env.JWT_SECRET = 'isolated-random-call-tests-only';
 const memberId = '111111111111111111111111';
 const adminId = '222222222222222222222222';
 const outsiderId = '333333333333333333333333';
+const teacherId = '888888888888888888888888';
 let users, roster, reads, rosterFailure;
 const get = (row, path) => path.split('.').reduce((value, key) => value?.[key], row);
 function project(row, fields) {
@@ -71,6 +72,7 @@ beforeEach(() => {
     { _id: '444444444444444444444444', uniqueId: 'inactive', name: '无效账号', isEnrolled: false, tokenVersion: 0 },
     { _id: '555555555555555555555555', uniqueId: 'removed', name: '已移出班级', isEnrolled: true, tokenVersion: 0 },
     { _id: '666666666666666666666666', uniqueId: 'invalid-name', name: '   ', isEnrolled: true, tokenVersion: 0 },
+    { _id: teacherId, uniqueId: 'teacher', name: '任课老师', role: 'teacher', isEnrolled: false, tokenVersion: 0 },
   ];
   roster = ['member', 'student-admin', 'inactive', 'invalid-name', 'deleted-account'].map(uniqueId => ({ uniqueId }));
   reads = []; rosterFailure = false;
@@ -96,7 +98,7 @@ test('response is minimal and reuses avatar endpoint; secrets and image data are
     { id: adminId, name: '班级管理员', avatar: `/api/users/avatar/${adminId}` },
   ]);
   assert.deepEqual(reads.filter(read => read.fields).map(read => read.fields), [
-    'uniqueId isEnrolled', '_id name profile.avatar.contentType',
+    'uniqueId isEnrolled role', '_id name profile.avatar.contentType',
   ]);
   for (const member of members) assert.deepEqual(Object.keys(member).sort(), ['avatar', 'id', 'name']);
 });
@@ -105,6 +107,37 @@ test('unknown, unenrolled and out-of-roster accounts cannot read the class pool,
   for (const id of [outsiderId, '444444444444444444444444', '777777777777777777777777', '555555555555555555555555']) {
     await assert.rejects(service(id), error => error.status === 403);
   }
+  assert.ok(!reads.some(read => read.source === 'pool'));
+});
+
+test('a teacher outside the student roster can use roll call without joining the draw pool', async () => {
+  const members = await service(teacherId);
+  assert.deepEqual(members.map(member => member.id), [memberId, adminId]);
+  assert.ok(!members.some(member => member.id === teacherId));
+  roster = [];
+  assert.deepEqual(await service(teacherId), []);
+});
+
+test('the real endpoint recognizes a stored teacher role and revokes access with the same token', async () => {
+  const auth = token(teacherId);
+  const response = await request(auth);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'private, no-store');
+  assert.deepEqual((await response.json()).members.map(member => member.id), [memberId, adminId]);
+  const teacher = users.find(user => user._id === teacherId);
+  for (const role of ['student', 'committee', 'admin']) {
+    teacher.role = role;
+    const denied = await request(auth);
+    assert.equal(denied.status, 403);
+    assert.equal((await denied.json()).members, undefined);
+  }
+});
+
+test('teacher claims in a JWT cannot authorize an account whose stored role is not teacher', async () => {
+  const auth = jwt.sign({ userId: outsiderId, tokenVersion: 0, role: 'teacher' }, process.env.JWT_SECRET);
+  const response = await request(auth);
+  assert.equal(response.status, 403);
+  assert.equal((await response.json()).members, undefined);
   assert.ok(!reads.some(read => read.source === 'pool'));
 });
 

@@ -25,6 +25,7 @@ const groups: { id: string; label: string; lead: string; scene: string; links: N
   ] },
   { id: 'learning', label: '学习与事务', lead: '把琐事办妥，把时间留给热爱。', scene: 'composer', links: [
     { to: '/resources', label: '学习资源', description: '查找与下载共享资料' },
+    { to: '/assignments', label: '作业提交', description: '查看收集安排并提交作业' },
     { to: '/quantification', label: '量化材料', description: '提交材料并查看提交结果' },
     { to: '/fees', label: '班费缴纳', description: '查看缴费说明并提交凭证' },
     { to: '/functions/random-call', label: '随机点名', description: '从全班成员中随机抽取' },

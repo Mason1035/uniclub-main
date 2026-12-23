@@ -140,6 +140,9 @@ export interface AdminAnnouncement {
   id: string;
   title: string;
   body: string;
+  bodyFormat?: 'plain' | 'markdown';
+  popupEnabled?: boolean;
+  popupVersion?: number;
   level: AnnouncementLevel;
   pinned: boolean;
   link: string;

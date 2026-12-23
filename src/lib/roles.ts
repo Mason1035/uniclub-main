@@ -27,7 +27,7 @@ export function assignableRoles(actor: RoleIdentity & { id?: string }, target: R
 }
 /** The same capability map protects deep links and filters the console navigation. */
 export function backendPermissionFor(pathname: string): Permission {
-  if (/^\/admin\/(?:ai|feedback)(?:\/|$)/.test(pathname)) return 'system:manage';
+  if (/^\/admin\/(?:ai|feedback|assignments)(?:\/|$)/i.test(pathname)) return 'system:manage';
   // The legacy roster URL redirects to the unified directory; write controls
   // remain gated separately by roster:manage.
   if (/^\/admin\/roster(?:\/|$)/.test(pathname)) return 'backend';

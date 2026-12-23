@@ -137,7 +137,7 @@ ClassHub 当前服务于**四川师范大学 2025 级软件工程 3 班**。成�
 | 通知 / 已保存内容 / 设置 | `/notifications`、`/saved-posts`、`/settings` | 当前账号 |
 | 班级功能 | `/functions` | 登录成员 |
 | 材料提交 / 班费 | `/quantification`、`/fees` | 登录账号，具体操作由后端校验 |
-| 随机点名 | `/functions/random-call` | 当前有效班级成员 |
+| 随机点名 | `/functions/random-call` | 当前有效班级成员或老师 |
 | 管理后台 | `/admin` | 经后端确认的管理员 |
 | 后台 AI / 每日新闻 | `/admin/ai`、`/admin/ai#daily-news` | 管理员 |
 
@@ -332,7 +332,9 @@ npm run roster:import -- ./名单.csv
 
 默认注册策略要求名单中的邮箱与学号匹配；当前主要使用导入后直接学号登录。`REQUIRE_ENROLLED_ROSTER=false` 会放开注册名单检查，不能把它当成修复名单错误的常规办法。
 
-随机点名池来自 `User.isEnrolled` 与 `EnrolledUser.uniqueId` 的交集，不按管理员身份排除。班级名单中的学生管理员参与抽取；不在名单中的独立管理账号不计入。每次使用完整成员池，允许连续抽到同一人；浏览器 `crypto.getRandomValues()` 配合拒绝采样避免取模偏差。
+随机点名池来自 `User.isEnrolled` 与 `EnrolledUser.uniqueId` 的交集，不按管理员身份排除。班级名单中的学生管理员参与抽取；不在名单中的独立管理账号不计入。数据库身份为老师的账号即使不在学生名单中，也可发起点名；此权限不会将老师加入抽取池，撤销老师身份后立即重新按当前名单校验。每次使用完整成员池，允许连续抽到同一人；浏览器 `crypto.getRandomValues()` 配合拒绝采样避免取模偏差。
+
+全站公告弹窗复用后台「通知管理」的公告。`popupEnabled` 默认关闭；勾选后，`GET /api/announcements/popup` 仅向访客返回最新一条已发布、已到发布时间且未过期的弹窗公告，不返回作者信息。后台仍沿用现有内容管理权限。`bodyFormat` 默认 `plain`，格式化编辑使用 `markdown`，支持加粗、标题、列表、引用和 HTTP(S)/站内链接，不渲染 HTML、图片或嵌入内容。浏览器通过 `classhub:announcement-dismissals` 保存最多 100 条「公告编号:版本」，关闭后不再自动弹出；`renewPopup: true` 会原子递增服务器维护的 `popupVersion`，再次提醒已读访客。未启用弹窗的旧公告不会受影响。后台可随时关闭弹窗；同时开启多条时展示最新一条。弹窗等待网站入场和当前对话框结束后展示，管理后台不自动弹出。
 
 <a id="ai"></a>
 

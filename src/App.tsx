@@ -25,6 +25,7 @@ import { loadHomeStarfield } from './lib/appearanceTransition';
 
 // A single optional canvas survives route changes, including the admin boundary.
 const Starfield = lazy(loadHomeStarfield);
+const GlobalAnnouncementPopup = lazy(() => import('./components/announcements/GlobalAnnouncementPopup'));
 
 // Create a QueryClient instance for React Query
 const queryClient = new QueryClient({
@@ -113,6 +114,7 @@ function App() {
                   <AppShell />
                   <PetLayer />
                   <CookieConsent />
+                  <Suspense fallback={null}><GlobalAnnouncementPopup /></Suspense>
                 </PetProvider>
               </PopupProvider>
             </UserProvider>

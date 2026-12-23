@@ -81,7 +81,7 @@ export default function RandomCallPage() {
     <PageHeading tone="editorial" title="随机点名" description="从全班成员中随机抽取一位"/>
     <section className="random-call-stage" aria-label="随机点名" aria-busy={roster.isPending || busy} data-phase={phase}>
       {roster.isPending ? <p className="random-call-message" role="status">正在准备名单…</p>
-        : roster.isError ? <div className="random-call-message" role="alert"><p>{membershipRequired ? '仅当前班级成员可以使用随机点名。' : '暂时无法获取班级名单'}</p>{!membershipRequired && <button className="random-call-text-button" onClick={() => void roster.refetch()}>重新加载</button>}</div>
+        : roster.isError ? <div className="random-call-message" role="alert"><p>{membershipRequired ? '仅当前班级成员或老师可以使用随机点名。' : '暂时无法获取班级名单'}</p>{!membershipRequired && <button className="random-call-text-button" onClick={() => void roster.refetch()}>重新加载</button>}</div>
           : !members.length ? <p className="random-call-message">暂无可参与随机点名的班级成员。</p>
             : result ? <div className="random-call-result">
               <div className="random-call-album" key={drawNumber}>

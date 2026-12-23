@@ -9,7 +9,7 @@ const notificationSchema = new mongoose.Schema({
   
   type: {
     type: String,
-    enum: ['comment_reply', 'comment_like', 'comment_mention'],
+    enum: ['comment_reply', 'comment_like', 'comment_mention', 'assignment_opened'],
     required: true
   },
   
@@ -17,7 +17,17 @@ const notificationSchema = new mongoose.Schema({
   comment: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Comment',
-    required: true
+    required() { return this.type !== 'assignment_opened'; }
+  },
+
+  assignment: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Assignment',
+    required() { return this.type === 'assignment_opened'; }
+  },
+  assignmentTitle: {
+    type: String,
+    required() { return this.type === 'assignment_opened'; }
   },
   
   // Content references - only one should be set based on content type
@@ -73,6 +83,10 @@ notificationSchema.index({ read: 1 });
 notificationSchema.index({ type: 1 });
 // Add compound index for efficient unread queries
 notificationSchema.index({ recipient: 1, read: 1 });
+notificationSchema.index({ assignment: 1, recipient: 1 }, {
+  unique: true,
+  partialFilterExpression: { assignment: { $type: 'objectId' } },
+});
 
 // Add pre-save middleware to set readAt when read is set to true
 notificationSchema.pre('save', function(next) {
@@ -82,4 +96,4 @@ notificationSchema.pre('save', function(next) {
   next();
 });
 
-module.exports = mongoose.model('Notification', notificationSchema); 
+module.exports = mongoose.model('Notification', notificationSchema);

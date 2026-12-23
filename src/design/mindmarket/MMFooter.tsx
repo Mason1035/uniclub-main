@@ -8,7 +8,7 @@ const PROJECT_URL = 'https://github.com/Mason1035/uniclub-main';
 const footerPhrases = ['learning from it.', 'imagining beyond it.', 'connecting through it.'] as const;
 const columns = [
   { title: '我们的班级', links: [['/announcements', '班级公告'], ['/news', '新闻资讯'], ['/events', '班级活动'], ['/social', '班级动态']] },
-  { title: '学习与事务', links: [['/resources', '学习资源'], ['/quantification', '量化材料'], ['/fees', '班费缴纳'], ['/functions/random-call', '随机点名']] },
+  { title: '学习与事务', links: [['/resources', '学习资源'], ['/assignments', '作业提交'], ['/quantification', '量化材料'], ['/fees', '班费缴纳'], ['/functions/random-call', '随机点名']] },
   { title: '保持联系', links: [['/about', '关于我们'], ['/notifications', '我的通知'], ['/saved-posts', '我的收藏'], ['/settings', '个人设置']] },
 ];
 

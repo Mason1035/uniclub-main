@@ -38,7 +38,8 @@ global.__assistantTest={useUser:()=>({user}),api,
  const web=document.querySelector('.assistant-web');await click(web);assert.equal(web.getAttribute('aria-pressed'),'true');
  const fileInput=document.querySelector('input[type="file"]');Object.defineProperty(fileInput,'files',{configurable:true,value:[new File(['abc'],'test.png',{type:'image/png'})]});await act(async()=>fileInput.dispatchEvent(new Event('change',{bubbles:true})));assert.equal(document.querySelectorAll('.assistant-photos li').length,1);
  const submit=()=>document.querySelector('.assistant-composer').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));await act(async()=>{submit();submit();});assert.equal(calls.length,1);assert.equal(calls[0][3],true);assert.equal(calls[0][2].length,1);
- await click(document.querySelector('[aria-label="停止回答"]'));assert.equal(calls[0][4].aborted,true);assert.match(document.querySelector('[role="alert"]').textContent,/停止/);
+ await act(async()=>calls[0][6]({phase:'queued',message:'正在排队，请稍候。'}));assert.match(document.querySelector('.assistant-message--assistant').textContent,/排队/);assert.ok(document.querySelector('[aria-label="停止回答"]'));
+ await click(document.querySelector('[aria-label="停止回答"]'));assert.equal(calls[0][4].aborted,true);assert.equal(calls.length,1,'stopping must not submit a new question');assert.match(document.querySelector('[role="alert"]').textContent,/停止/);
  await click([...document.querySelectorAll('[role="alert"] button')][0]);assert.equal(calls.length,2);await act(async()=>pending.at(-1).resolve({answer:'这里有你需要的 React 资料。',sources:[{id:'r1',title:'React 入门',url:'/resources',type:'site'}],usage:{promptTokens:80,completionTokens:20,totalTokens:100,reported:true}}));
  assert.equal(document.querySelector('.assistant-sources a').getAttribute('href'),'/resources');assert.match(document.body.textContent,/100 tokens/);assert.equal(document.querySelectorAll('.assistant-photos li').length,0);assert.ok(revoked.length>=1);
  await input(editor,'请记住：我喜欢代码示例');await act(async()=>submit());await act(async()=>pending.at(-1).resolve({answer:'已记住：我喜欢代码示例。',sources:[],localAction:'memory_saved',usage:{promptTokens:0,completionTokens:0,totalTokens:0,reported:false}}));assert.match(document.body.textContent,/已记住：我喜欢代码示例/);assert.match(document.body.textContent,/这里有你需要的 React 资料/);assert.equal(document.querySelectorAll('.assistant-message__usage').length,1);assert.doesNotMatch(document.body.textContent,/本次用量暂未/);
@@ -55,6 +56,8 @@ global.__assistantTest={useUser:()=>({user}),api,
  await click(feedbackButton());const feedbackEditor=document.querySelector('[aria-label="向反馈助手描述问题"]');
  await input(feedbackEditor,'手机资源页面找不到下载按钮');await act(async()=>document.querySelector('.assistant-feedback-panel .assistant-composer').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));
  assert.equal(feedbackCalls.length,1);assert.equal(submissions.length,0);
+ await click(document.querySelector('[aria-label="停止整理反馈"]'));assert.equal(feedbackCalls[0][3].aborted,true);assert.equal(feedbackCalls.length,1,'stopping feedback must not resubmit it');feedbackPending.shift();
+ await act(async()=>document.querySelector('.assistant-feedback-panel .assistant-composer').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})));assert.equal(feedbackCalls.length,2);
  await act(async()=>feedbackPending.shift().resolve({answer:'我整理了草稿，请确认后再提交。',draft:{title:'下载入口建议',description:'手机资源页面找不到下载按钮',expected:'希望入口清晰',page:'/resources'},requestId:'fixture',quota:{...quota}}));
  await input(document.querySelector('#assistant-feedback-title'),'建议改进手机资源下载');
  const submitFeedback=()=>document.querySelector('.assistant-feedback-draft').dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
