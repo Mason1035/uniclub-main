@@ -62,7 +62,7 @@ This implementation solves all server startup/shutdown confusion issues on Windo
    "kill:all": "powershell -ExecutionPolicy Bypass -File ./scripts/kill-all-node.ps1"
    ```
 
-2. **`README.md`** - Enhanced with Windows sections
+2. **当前 `README.md`** - The current project guide is at `../../../README.md`; this archived summary describes the former guide.
    - Windows-specific quick start
    - Windows scripts table
    - Platform-specific troubleshooting

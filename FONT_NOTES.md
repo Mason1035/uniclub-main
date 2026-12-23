@@ -104,7 +104,9 @@ Hero、Display、H1–H3、功能正文、阅读正文采用集中管理的 `cla
 - JavaScript 禁用时，`noscript` 内正常 stylesheet 保留完整字体覆盖；专项夹具观察到全部 199 face，以及生僻中文与扩展 Latin 的 tail 请求。动态姓名/正文在 extended CSS 完成注册前短暂使用现有系统 fallback，之后按 `swap` 替换；其他系统极生僻字仍受原源字体及系统 fallback 限制。
 - extended CSS、loader JS 和每个 WOFF2 均按内容 SHA-256 前 10 位命名，适合匹配内容哈希资源的长期 immutable 缓存。`fonts-core.css` 由 Vite 编入带 hash 的共享 CSS；其固定 public 路径不要单独设一年 immutable。
 
-旧 Noto / Geist 文件在字体迁移时曾保留，但正式加载入口已不再引用；迁移时的浏览器验证没有请求这些旧字体。2026-10-10 按用户要求清理了 `public/fonts/` 根目录下的旧分片、字体 CSS 与配套 OFL 文件，正式 `public/fonts/classhub/` 保留。没有增加字体切换动画或字体加载状态控件。
+旧 UniClub 字体已从 `public/fonts/` 根目录清理：`sans-0.woff2` 至 `sans-100.woff2`、`serif-101.woff2` 至 `serif-201.woff2`、`geist-mono-variable.woff2`、旧 `fonts.css` 及其三份旧 OFL 文本不再属于当前网站资源。独立设计原型使用自己的 `design-experiments/homepage-v2-concept/public/fonts/`，没有依赖这些根目录文件。正式字体全部保留在 `public/fonts/classhub/`，其 manifest 与相邻 CSS 继续作为唯一正式字体清单。
+
+没有增加字体切换动画或字体加载状态控件。
 
 ## 6. 重建
 
@@ -210,3 +212,7 @@ python scripts/build-fonts.py /path/to/official-font-sources --metadata-only
 - 对代表字符（含「嗨、决、私、川、师、跳」、`–`、`…`、`喆祎彧玥龘`、Signature 与 Latin 数字）在 min / 中间 / max 字重做 **109 次源与衍生轮廓及 advance 比较**，全部一致；Latin core 保留真实 `tnum`。
 - 隔离 headless Chrome 字体夹具验证严格 self CSP、已先加载 stylesheet 的 loader 场景、全部 199 face 注册及动态中文/扩展 Latin 字形。CDP 明确禁用页面 JS 时，media 仍为 print、页面脚本未执行，noscript stylesheet 仍注册 199 face 并请求相应 tail。没有访问业务 API 或写入业务记录。
 - 这部分验证不替代正式首页 cold network、CLS/LCP 或成员态场景复测；扩展 face 注册前的动态字形可能短暂显示系统 fallback。Windows / iOS 实机仍未验证。
+
+## About 展示字体
+
+About 英文展示字使用现有 Space Grotesk Regular，文件位于 `src/pages/about/assets/SpaceGrotesk-Regular.woff2`，通过 CSS family `ClassHub About Space` 引用。原始字体按 SIL Open Font License 1.1 发布，版权与许可全文保留在 `public/fonts/classhub/SpaceGrotesk-OFL.txt`；其他页面继续使用上述正式字体清单。

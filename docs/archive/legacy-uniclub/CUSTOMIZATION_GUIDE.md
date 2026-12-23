@@ -405,7 +405,7 @@ npm run build
 
 ### Deployment
 
-See [README.md](../../../README.md) for deployment instructions.
+See the [当前 README](../../../README.md) for deployment instructions.
 
 ---
 
@@ -431,7 +431,7 @@ See [README.md](../../../README.md) for deployment instructions.
 
 ## 🆘 Need Help?
 
-- **Documentation:** [README.md](../../../README.md)
+- **Documentation:** [当前 README](../../../README.md)
 - **Windows Setup:** [WINDOWS_SETUP.md](WINDOWS_SETUP.md)
 - **API Docs:** [API_DOCUMENTATION.md](API_DOCUMENTATION.md)
 - **News Curation:** [NEWS_CURATION_GUIDE.md](NEWS_CURATION_GUIDE.md)

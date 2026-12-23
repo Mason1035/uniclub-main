@@ -105,7 +105,7 @@ Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
 
 - **Windows Guide:** [WINDOWS_SETUP.md](WINDOWS_SETUP.md)
 - **News Curation:** [NEWS_CURATION_GUIDE.md](NEWS_CURATION_GUIDE.md)
-- **General README:** [README.md](../../../README.md)
+- **General README:** [当前 README](../../../README.md)
 
 ---
 
