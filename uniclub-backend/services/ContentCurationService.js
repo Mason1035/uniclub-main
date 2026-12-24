@@ -48,7 +48,7 @@ class ContentCurationService {
         deletedAt: null,
         startDate: { $gte: new Date() } // Only upcoming events for AI ranking
       }).sort({ startDate: -1 }).limit(50),
-      SocialPost.find({}).sort({ createdAt: -1 }).limit(50)
+      SocialPost.find({ status: 'active', visibility: 'public' }).sort({ createdAt: -1 }).limit(50)
     ]);
 
     console.log(`📊 Content fetched: ${news.length} news, ${events.length} upcoming events, ${socialPosts.length} social posts`);
@@ -183,7 +183,7 @@ class ContentCurationService {
   /**
    * Get curated content for homepage (top 3 per category)
    */
-  async getHomepageContent({ includeActivities = true } = {}) {
+  async getHomepageContent({ includeActivities = true, includeSocial = false } = {}) {
     try {
       console.log('🏠 Fetching homepage content (top 3 per category)...');
 
@@ -195,7 +195,7 @@ class ContentCurationService {
         deletedAt: null,
           startDate: { $gte: new Date() } // Only upcoming events
         }).select('+mediaRefs').sort({ startDate: -1 }).limit(3) : Promise.resolve([]),
-        SocialPost.find({ isTop3: true }).sort({ createdAt: -1 }).limit(3)
+        includeSocial ? SocialPost.find({ isTop3: true, status: 'active', visibility: 'public' }).select('content postType createdAt').sort({ createdAt: -1 }).limit(3) : []
       ]);
 
       console.log(`🏠 Homepage content: ${newsTop3.length} news, ${eventsTop3.length} upcoming events, ${socialTop3.length} social`);
@@ -226,7 +226,7 @@ class ContentCurationService {
         // Featured news (top 2 highest likes)
         (async () => {
           const news = await News.find(await visibilityFilter())
-            .populate('author', 'name uniqueId')
+            .populate('author', 'name displayName')
             .sort({ 'engagement.likes': -1, publishedAt: -1 }) // Sort by likes first, then recency
             .limit(2);
 
@@ -254,7 +254,7 @@ class ContentCurationService {
         (async () => {
           // Get all approved resources
           const allResources = await Resource.find({ isApproved: true })
-            .populate('uploadedBy', 'name uniqueId');
+            .populate('uploadedBy', 'name displayName');
 
           if (allResources.length === 0) return [];
 

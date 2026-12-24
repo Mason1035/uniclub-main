@@ -260,7 +260,7 @@ export const fetchMe = async (): Promise<SessionUser> => {
 
 /** POST /api/auth/login + GET /api/auth/me */
 export const loginAsAdmin = async (uniqueId: string, password: string): Promise<SessionUser> => {
-  const { data } = await api.post('/api/auth/login', { uniqueId: uniqueId.trim(), password });
+  const { data } = await api.post('/api/auth/login', { uniqueId: uniqueId.trim(), password, browserSession: true });
   if (!data?.token) throw new Error('登录失败：服务器未返回令牌');
 
   persistSession(data.token, {

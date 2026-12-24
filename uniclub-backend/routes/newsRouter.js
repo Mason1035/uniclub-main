@@ -32,7 +32,7 @@ router.get('/', async (req, res) => {
     }
     
     const news = await News.find(filter)
-      .populate('author', 'name uniqueId')
+      .populate('author', 'name displayName')
       .sort(req.query.sort === 'latest' ? { publishedAt: -1, _id: -1 } : {
         isTrending: -1,     // Trending first
         isFeatured: -1,     // Then featured
@@ -193,7 +193,7 @@ router.post('/', authenticateToken, async (req, res) => {
     });
     
     await news.save();
-    await news.populate('author', 'name uniqueId');
+    await news.populate('author', 'name displayName');
     
     res.status(201).json({
       success: true,
@@ -231,7 +231,7 @@ router.put('/:id', requireStaff, async (req, res) => {
     }
 
     const news = await News.findByIdAndUpdate(id, updates, { new: true, runValidators: true })
-      .populate('author', 'name uniqueId');
+      .populate('author', 'name displayName');
 
     if (!news) {
       return res.status(404).json({ error: 'News article not found' });

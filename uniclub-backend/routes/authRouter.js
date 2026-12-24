@@ -2,7 +2,7 @@ const express = require('express');
 const User = require('../models/User');
 const EnrolledUser = require('../models/EnrolledUser');
 const bcrypt = require('bcryptjs');
-const jwt = require('jsonwebtoken');
+const { issueSession, clearCookies, enableMedia } = require('../utils/webSession');
 const authenticateToken = require('../middleware/auth');
 const { authLimit, passwordChangeLimit } = require('../middleware/rateLimit');
 const { roleInfo } = require('../utils/roles');
@@ -181,10 +181,10 @@ authRouter.post('/login', authLimit, async (req, res) => {
       return res.status(400).json({ error: '学号或密码不正确。' });
     }
     await User.updateOne({ _id: user._id }, { $set: { lastLoginAt: new Date() } });
-    const token = jwt.sign({
+    const token = issueSession(req, res, {
       userId: user._id, uniqueId: user.uniqueId, email: user.email || '',
       tokenVersion: user.tokenVersion || 0,
-    }, process.env.JWT_SECRET, { expiresIn: '7d' });
+    });
     res.json({
       success: true,
       token,
@@ -200,6 +200,21 @@ authRouter.post('/login', authLimit, async (req, res) => {
   } catch (error) {
     console.error('❌ Error in login:', error);
     res.status(500).json({ error: 'Server error. Please try again.' });
+  }
+});
+
+// Explicit sign-out revokes all sessions, including the separate LLM cookie.
+authRouter.post('/logout', authenticateToken, async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
+  const version = req.user.tokenVersion || 0;
+  try {
+    // A replay or simultaneous sign-out must never revoke a newer login.
+    await User.updateOne({ _id: req.user.userId, ...(version ? { tokenVersion: version } :
+      { $or: [{ tokenVersion: 0 }, { tokenVersion: { $exists: false } }] }) }, { $inc: { tokenVersion: 1 } });
+    clearCookies(res);
+    return res.status(204).end();
+  } catch {
+    return res.status(503).json({ error: '暂时无法注销会话，请重试。' });
   }
 });
 
@@ -226,6 +241,7 @@ authRouter.get('/me', authenticateToken, async (req, res) => {
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
     }
+    enableMedia(req, res);
     // Only ever expose non-sensitive fields. passwordHash is never returned.
     res.json({
       user: {
@@ -267,6 +283,7 @@ authRouter.post('/change-password', authenticateToken, passwordChangeLimit, asyn
       ...(version ? { tokenVersion: version } : { $or: [{ tokenVersion: 0 }, { tokenVersion: { $exists: false } }] }) };
     const result = await User.updateOne(filter, { $set: { passwordHash }, $inc: { tokenVersion: 1 } });
     if (result.modifiedCount !== 1) return res.status(409).json({ error: '账户状态已变化，请重新登录后再试。' });
+    clearCookies(res);
     res.json({ success: true, requiresLogin: true, message: '密码已修改，请使用新密码重新登录。' });
   } catch { res.status(503).json({ error: '密码暂时无法修改，请稍后重试。' }); }
 });

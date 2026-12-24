@@ -192,17 +192,26 @@ test('assignment notices become visible and unread only after publication comple
 });
 for(const type of ['image/jpeg','image/png','image/webp'])test('avatar '+type+' is validated, reduced and stored only on the owner',async()=>{
   const form=new FormData();form.append('avatar',new Blob([images[type]],{type}),'avatar');const result=await request('POST','/api/users/avatar',a,form);assert.equal(result.status,200);assert.equal(result.data.avatar.contentType,'image/webp');const bytes=Buffer.from(result.data.avatar.data.split(',')[1],'base64');const metadata=await sharp(bytes).metadata();assert.equal(metadata.width,256);assert.equal(metadata.height,256);assert.equal(accounts[b].profile.avatar,undefined);noSecrets(result.data);
-  assert.equal((await request('GET','/api/users/avatar/'+a,null)).status,200);await request('DELETE','/api/users/avatar');assert.equal(accounts[a].profile.avatar,undefined);
+  assert.equal((await request('GET','/api/users/avatar/'+a,null)).status,404);
+  assert.equal((await request('GET','/api/users/avatar/'+a,b)).status,404);
+  assert.equal((await request('GET','/api/users/avatar/'+a,a)).status,200);
+  accounts[a].settings.profileVisibility='club-members';
+  assert.equal((await request('GET','/api/users/avatar/'+a,null)).status,404);
+  assert.equal((await request('GET','/api/users/avatar/'+a,b)).status,404);
+  await request('DELETE','/api/users/avatar');assert.equal(accounts[a].profile.avatar,undefined);
 });
-test('versioned avatar uses a private browser cache and conditional ETag responses', async () => {
+test('public avatar rechecks current privacy before conditional ETag responses', async () => {
+  accounts[a].settings.profileVisibility='public';
   accounts[a].profile.avatar = { data: 'data:image/webp;base64,' + images['image/webp'].toString('base64'), contentType: 'image/webp', uploadedAt: new Date('2026-10-27T00:00:00Z') };
   const first = await request('GET', '/api/users/avatar/' + a, null);
   assert.equal(first.status, 200);
-  assert.equal(first.headers.get('cache-control'), 'private, max-age=300');
+  assert.equal(first.headers.get('cache-control'), 'private, no-store');
   assert.ok(first.headers.get('etag'));
   const unchanged = await fetch(origin + '/api/users/avatar/' + a, { cache: 'no-cache', headers: { 'If-None-Match': first.headers.get('etag') } });
   assert.equal(unchanged.status, 304);
   assert.equal((await unchanged.arrayBuffer()).byteLength, 0);
+  accounts[a].settings.profileVisibility='private';
+  assert.equal((await fetch(origin + '/api/users/avatar/' + a, { headers: { 'If-None-Match': first.headers.get('etag') } })).status, 404);
 });
 test('fake, unsupported and oversized avatar uploads are rejected without a database write',async()=>{
   for(const [bytes,type] of [[Buffer.from('<svg/>'),'image/svg+xml'],[Buffer.from('not a png'),'image/png'],[images['image/png'],'image/jpeg'],[Buffer.alloc(5*1024*1024+1),'image/png']]){

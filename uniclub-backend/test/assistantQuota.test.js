@@ -21,6 +21,13 @@ test('two server instances reserve atomically and cannot overspend together',asy
   assert.equal(attempts.filter(r=>r.status==='fulfilled').length,2);const allocations=attempts.map(r=>r.value);assert.ok(allocations[1].maxTokens<60000||allocations[0].maxTokens<60000);
   assert.equal((await ctx.quota.status(member)).remainingTokens,0);await assert.rejects(ctx.another().reserve(member,messages,1),e=>e.code==='AI_QUOTA_EXCEEDED');
 });
+test('workspace reservations share the atomic budget and distributed concurrency gate',async()=>{
+  const ctx=setup();const first=await ctx.quota.reserveAmount(member,20000,{maxConcurrent:1,maxCalls:30});
+  await assert.rejects(ctx.another().reserveAmount(member,20000,{maxConcurrent:1,maxCalls:30}),error=>error.code==='AI_BUSY');
+  await ctx.quota.settle(member,first.callId,usage(12000,3000));
+  const second=await ctx.another().reserveAmount(member,20000,{maxConcurrent:1,maxCalls:30});
+  assert.equal(second.reservedTokens,20000);assert.equal((await ctx.quota.status(member)).remainingTokens,65000);
+});
 test('settling exact provider usage is idempotent and releases only its reservation',async()=>{
   const ctx=setup(),first=await ctx.quota.reserve(member,messages,4096),second=await ctx.quota.reserve(member,messages,4096);
   await ctx.quota.settle(member,first.callId,usage(20,2));await ctx.quota.settle(member,first.callId,usage(999,999));

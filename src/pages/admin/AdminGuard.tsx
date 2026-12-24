@@ -4,8 +4,8 @@ import { AdminSessionContext } from './adminSession';
 /** Server-verified staff gate; every API also enforces its own capability. */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Loader2, LockKeyhole, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { logoutSession } from '../../lib/session';
 import {
-  clearSession,
   errorMessage,
   fetchMe,
   loginAsAdmin,
@@ -198,8 +198,8 @@ const AdminGuard: React.FC<{ children: React.ReactNode }> = ({ children }) => {
           <div className="mt-4 flex justify-center gap-2">
             <AdminButton
               variant="secondary"
-              onClick={() => {
-                clearSession();
+              onClick={async () => {
+                if (!await logoutSession()) return;
                 setUser(null);
                 setNotice('');
                 setStatus('anonymous');

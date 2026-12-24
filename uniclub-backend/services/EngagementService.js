@@ -154,119 +154,43 @@ class EngagementService {
     }
   }
   
-  /**
-   * Get user's liked content of a specific type
-   */
-  static async getUserLikedContent(userId, contentType, page = 1, limit = 20) {
-    try {
-      const mongoose = require('mongoose');
-      const skip = (page - 1) * limit;
-      
-      // Convert userId to ObjectId if it's a string
-      const userObjectId = typeof userId === 'string' ? new mongoose.Types.ObjectId(userId) : userId;
-      
-      const engagements = await UserEngagement.find({
-        user: userObjectId,
-        contentType,
-        liked: true
-      })
-      .sort({ likedAt: -1 })
-      .skip(skip)
-      .limit(limit);
-      
-      // Get the content IDs
-      const contentIds = engagements.map(eng => eng.contentId);
-      
-      // Get the appropriate model and fetch the actual content
-      const Model = this.getContentModel(contentType);
-      let contentFilter = { _id: { $in: contentIds } };
-      if (contentType === 'Event') {
-        await require('./ActivityService').activityService.account(userId);
-        contentFilter = { ...contentFilter, ...require('../utils/activityPolicy').publicFilter() };
-      }
-      let query = Model.find(contentFilter);
-      if (contentType === 'Event') query = query.select('+mediaRefs').populate('organizer', 'name');
-      
-      // Populate author for SocialPost
-      if (contentType === 'SocialPost') {
-        query = query.populate('author', 'name profile');
-      }
-      
-      let content = await query;
-      if (contentType === 'Event') content = await Promise.all(content.map(row => require('../middleware/activityReadAccess').activityPreview(row, userId)));
-      
-      // Sort content by the order of liked dates
-      const contentMap = {};
-      content.forEach(item => {
-        contentMap[item._id.toString()] = item;
-      });
-      
-      return engagements.map(eng => contentMap[eng.contentId.toString()]).filter(Boolean);
-    } catch (error) {
-      console.error('Error getting user liked content:', error);
-      return [];
-    }
+  static getUserLikedContent(userId, type, page, limit) {
+    return this.getMarked(userId, type, 'liked', page, limit);
   }
-  
-  /**
-   * Get user's saved content of a specific type
-   */
-  static async getUserSavedContent(userId, contentType, page = 1, limit = 20) {
-    try {
-      const mongoose = require('mongoose');
-      const skip = (page - 1) * limit;
-      
-      // Convert userId to ObjectId if it's a string
-      const userObjectId = typeof userId === 'string' ? new mongoose.Types.ObjectId(userId) : userId;
-      
-      const engagements = await UserEngagement.find({
-        user: userObjectId,
-        contentType,
-        saved: true
-      })
-      .sort({ savedAt: -1 })
-      .skip(skip)
-      .limit(limit);
-      
-      // Get the content IDs
-      const contentIds = engagements.map(eng => eng.contentId);
-      
-      // Get the appropriate model and fetch the actual content
-      const Model = this.getContentModel(contentType);
-      let contentFilter = { _id: { $in: contentIds } };
-      if (contentType === 'Event') {
-        await require('./ActivityService').activityService.account(userId);
-        contentFilter = { ...contentFilter, ...require('../utils/activityPolicy').publicFilter() };
-      }
-      let query = Model.find(contentFilter);
-      if (contentType === 'Event') query = query.select('+mediaRefs').populate('organizer', 'name');
-      
-      // Populate author for SocialPost
-      if (contentType === 'SocialPost') {
-        query = query.populate('author', 'name profile');
-      }
-      
-      // Populate uploadedBy for Resource
-      if (contentType === 'Resource') {
-        query = query.populate('uploadedBy', 'name profile');
-      }
-      
-      let content = await query;
-      if (contentType === 'Event') content = await Promise.all(content.map(row => require('../middleware/activityReadAccess').activityPreview(row, userId)));
-      
-      // Sort content by the order of saved dates
-      const contentMap = {};
-      content.forEach(item => {
-        contentMap[item._id.toString()] = item;
-      });
-      
-      return engagements.map(eng => contentMap[eng.contentId.toString()]).filter(Boolean);
-    } catch (error) {
-      console.error('Error getting user saved content:', error);
-      return [];
-    }
+
+  static getUserSavedContent(userId, type, page, limit) {
+    return this.getMarked(userId, type, 'saved', page, limit);
   }
-  
+
+  static async getMarked(userId, type, field, page = 1, limit = 20) {
+    if (!['Resource', 'SocialPost', 'Event', 'News'].includes(type)) return [];
+    const marks = await UserEngagement.find({ user: userId, contentType: type, [field]: true })
+      .sort({ [field + 'At']: -1 }).skip((page - 1) * limit).limit(limit);
+    if (!marks.length) return [];
+    const { visiblePosts, postFields, authorFields, postDto } = require('../utils/socialAccess');
+    let allowed;
+    switch (type) {
+      case 'SocialPost': allowed = await visiblePosts({ user: { userId } }); break;
+      case 'Resource': allowed = { status: 'approved' }; break;
+      case 'News': allowed = await require('../utils/dailyNewsVisibility').visibilityFilter(); break;
+      case 'Event':
+        await require('./ActivityService').activityService.account(userId);
+        allowed = require('../utils/activityPolicy').publicFilter();
+        break;
+    }
+    const query = this.getContentModel(type).find({
+      $and: [{ _id: { $in: marks.map(mark => mark.contentId) } }, allowed],
+    });
+    if (type === 'Event') query.select('+mediaRefs').populate('organizer', 'name');
+    if (type === 'Resource') query.populate('uploadedBy', 'name displayName');
+    if (type === 'SocialPost') query.select(postFields).populate('author', authorFields).populate('mentions', 'name displayName');
+    let rows = await query;
+    if (type === 'SocialPost') rows = rows.map(postDto);
+    if (type === 'Event') rows = await Promise.all(rows.map(row => require('../middleware/activityReadAccess').activityPreview(row, userId)));
+    const byId = new Map(rows.map(row => [String(row._id), row]));
+    return marks.map(mark => byId.get(String(mark.contentId))).filter(Boolean);
+  }
+
   /**
    * Get engagement stats for content
    */

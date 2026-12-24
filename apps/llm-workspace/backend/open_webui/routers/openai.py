@@ -46,9 +46,13 @@ from open_webui.utils.anthropic import ANTHROPIC_VERSION, get_anthropic_models, 
 from open_webui.utils.auth import get_admin_user, get_verified_user
 from open_webui.utils.classhub import (
     GPT_62_MODEL_NAMES,
+    classhub_response_usage,
     check_gpt_62_route,
     classhub_model_name,
     is_official_openai_responses,
+    reserve_classhub_completion,
+    reserve_classhub_embedding,
+    reserve_classhub_image,
 )
 from open_webui.utils.headers import get_headers_and_cookies, include_user_info_headers
 from open_webui.utils.json_codec import JSONCodec
@@ -325,7 +329,7 @@ async def openai_image_response(session, url, key, prompt, model):
                 detail=f'OpenAI 图片请求失败（HTTP {response.status}）。{detail}',
             )
     items = result.get('data') if isinstance(result, dict) else None
-    if not isinstance(items, list) or not items or not isinstance(items[0], dict):
+    if not isinstance(items, list) or len(items) != 1 or not isinstance(items[0], dict):
         raise HTTPException(status_code=502, detail='OpenAI 返回了无效的图片数据。')
     encoded = items[0].get('b64_json')
     if not isinstance(encoded, str) or not encoded:
@@ -370,18 +374,24 @@ async def generate_openai_image_chat_completion(request, payload, user, metadata
     if model != OPENAI_IMAGE_API_MODEL_ID:
         raise HTTPException(status_code=503, detail='OpenAI 图片模型未配置。')
 
+    reservation = await reserve_classhub_image(user, prompt.strip(), 1, '1024x1024')
     try:
         image_data, content_type = await openai_image_response(
             await get_session(), url, key, prompt.strip(), model,
         )
-    except HTTPException:
+        _, image_file = await upload_image(request, image_data, content_type, metadata or {}, user)
+    except HTTPException as error:
+        if reservation and 400 <= error.status_code < 500 and error.status_code != 413:
+            await reservation.release()
         raise
     except (aiohttp.ClientError, asyncio.TimeoutError, ProxyUnavailable) as error:
         raise HTTPException(status_code=502, detail='无法连接 OpenAI 图片服务。') from error
     except (TypeError, ValueError) as error:
         raise HTTPException(status_code=502, detail='OpenAI 返回了无效的图片数据。') from error
 
-    _, image_file = await upload_image(request, image_data, content_type, metadata or {}, user)
+    finally:
+        if reservation and not reservation.settled:
+            await reservation.settle()
     image_url = str(image_file['url'])
     content = f'![生成的图片]({image_url})\n\n[下载图片]({image_url}?attachment=true)'
     return content_completion_response(content, payload.get('model'), payload.get('stream', False))
@@ -1772,6 +1782,8 @@ async def generate_chat_completion(
 
     headers, cookies = await get_headers_and_cookies(request, url, key, api_config, metadata, user=user)
 
+    if os.getenv('CLASSHUB_MODE') == 'true' and is_venice_url(url) and model.get('type') in ('image', 'inpaint', 'upscale', 'video', 'music', 'tts', 'asr', 'embedding', 'decision'):
+        raise HTTPException(403, '班级工作区仅开放已核算的文本和图片生成入口。')
     if is_venice_url(url) and model.get('type') in ('image', 'inpaint', 'upscale'):
         return await generate_image_completion(request, payload, model, url, key, user, metadata)
     if is_venice_url(url) and model.get('type') in ('video', 'music', 'tts', 'asr', 'embedding', 'decision'):
@@ -1843,6 +1855,7 @@ async def generate_chat_completion(
     if not is_streaming_request:
         payload.pop('stream_options', None)
 
+    reservation = await reserve_classhub_completion(user, payload)
     payload = JSONCodec.dumps(payload)
 
     r = None
@@ -1869,6 +1882,8 @@ async def generate_chat_completion(
             # read the body and return a proper error response instead of
             # streaming the error back (which hides the error from logs).
             if r.status >= 400:
+                if reservation:
+                    await reservation.release()
                 retry_headers = {k: v for k, v in r.headers.items() if k.lower() in ('retry-after', 'retry-after-ms')}
                 error_body = await r.text()
                 log.error(
@@ -1908,7 +1923,7 @@ async def generate_chat_completion(
 
             streaming = True
             return StreamingResponse(
-                stream_wrapper(r),
+                stream_wrapper(r, meter=reservation),
                 status_code=r.status,
                 headers=_clean_proxy_headers(r.headers),
             )
@@ -1920,6 +1935,8 @@ async def generate_chat_completion(
                 response = await r.text()
 
             if r.status >= 400:
+                if reservation:
+                    await reservation.release()
                 retry_headers = {k: v for k, v in r.headers.items() if k.lower() in ('retry-after', 'retry-after-ms')}
                 await publish_model_provider_request_failed(
                     request,
@@ -1940,6 +1957,8 @@ async def generate_chat_completion(
             if is_responses and isinstance(response, dict):
                 response = convert_responses_result(response)
 
+            if reservation:
+                await reservation.settle(classhub_response_usage(response))
             return response
     except Exception as e:
         log.exception(e)
@@ -1950,6 +1969,8 @@ async def generate_chat_completion(
         )
     finally:
         if not streaming:
+            if reservation and not reservation.settled:
+                await reservation.settle()
             await cleanup_response(r)
 
 
@@ -1980,6 +2001,7 @@ async def embeddings(request: Request, form_data: dict, user):
 
     form_data['model'] = strip_provider_model_prefix(form_data['model'], api_config.get('prefix_id'))
     # Prepare payload/body
+    reservation = await reserve_classhub_embedding(user, form_data)
     body = JSONCodec.dumps(form_data)
 
     r = None
@@ -2022,9 +2044,11 @@ async def embeddings(request: Request, form_data: dict, user):
         )
 
         if 'text/event-stream' in r.headers.get('Content-Type', ''):
+            if r.status >= 400 and reservation:
+                await reservation.release()
             streaming = True
             return StreamingResponse(
-                stream_wrapper(r, passthrough=True),
+                stream_wrapper(r, passthrough=True, meter=reservation if r.status < 400 else None),
                 status_code=r.status,
                 headers=_clean_proxy_headers(r.headers),
             )
@@ -2035,6 +2059,8 @@ async def embeddings(request: Request, form_data: dict, user):
                 response_data = await r.text()
 
             if r.status >= 400:
+                if reservation:
+                    await reservation.release()
                 retry_headers = {k: v for k, v in r.headers.items() if k.lower() in ('retry-after', 'retry-after-ms')}
                 await publish_model_provider_request_failed(
                     request,
@@ -2051,6 +2077,8 @@ async def embeddings(request: Request, form_data: dict, user):
                 else:
                     return PlainTextResponse(status_code=r.status, content=response_data, headers=retry_headers)
 
+            if reservation:
+                await reservation.settle(classhub_response_usage(response_data))
             return response_data
     except Exception as e:
         log.exception(e)
@@ -2060,6 +2088,8 @@ async def embeddings(request: Request, form_data: dict, user):
         )
     finally:
         if not streaming:
+            if reservation and not reservation.settled:
+                await reservation.settle()
             await cleanup_response(r)
 
 
@@ -2117,6 +2147,7 @@ async def responses(
 
     payload['model'] = strip_provider_model_prefix(payload['model'], api_config.get('prefix_id'))
     check_gpt_62_route(model_id, payload['model'], url, api_config)
+    reservation = await reserve_classhub_completion(user, payload)
     body = JSONCodec.dumps(payload)
 
     r = None
@@ -2156,9 +2187,11 @@ async def responses(
 
         # Check if response is SSE
         if 'text/event-stream' in r.headers.get('Content-Type', ''):
+            if r.status >= 400 and reservation:
+                await reservation.release()
             streaming = True
             return StreamingResponse(
-                stream_wrapper(r, passthrough=True),
+                stream_wrapper(r, passthrough=True, meter=reservation if r.status < 400 else None),
                 status_code=r.status,
                 headers=_clean_proxy_headers(r.headers),
             )
@@ -2169,6 +2202,8 @@ async def responses(
                 response_data = await r.text()
 
             if r.status >= 400:
+                if reservation:
+                    await reservation.release()
                 retry_headers = {k: v for k, v in r.headers.items() if k.lower() in ('retry-after', 'retry-after-ms')}
                 await publish_model_provider_request_failed(
                     request,
@@ -2185,6 +2220,8 @@ async def responses(
                 else:
                     return PlainTextResponse(status_code=r.status, content=response_data, headers=retry_headers)
 
+            if reservation:
+                await reservation.settle(classhub_response_usage(response_data))
             return response_data
 
     except HTTPException:
@@ -2197,6 +2234,8 @@ async def responses(
         )
     finally:
         if not streaming:
+            if reservation and not reservation.settled:
+                await reservation.settle()
             await cleanup_response(r)
 
 
@@ -2207,7 +2246,7 @@ async def proxy(path: str, request: Request, user=Depends(get_verified_user)):
     Disabled by default. Set ENABLE_OPENAI_API_PASSTHROUGH=True to enable.
     """
 
-    if not ENABLE_OPENAI_API_PASSTHROUGH:
+    if os.getenv('CLASSHUB_MODE') == 'true' or not ENABLE_OPENAI_API_PASSTHROUGH:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail='Direct API passthrough is disabled. Set ENABLE_OPENAI_API_PASSTHROUGH=True to enable.',

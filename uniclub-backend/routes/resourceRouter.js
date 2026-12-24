@@ -65,7 +65,7 @@ router.get('/', restrictStatusFilter('approved'), async (req, res) => {
     }
     
     const resources = await Resource.find(matchStage)
-      .populate('uploadedBy', 'name profile.avatar uniqueId')
+      .populate('uploadedBy', 'name displayName')
       .sort(sortOptions)
       .skip(skip)
       .limit(parseInt(limit));
@@ -157,8 +157,8 @@ router.get('/:id', authenticateIfPresent, async (req, res) => {
     }
     
     const resource = await Resource.findById(req.params.id)
-      .populate('uploadedBy', 'name profile.avatar uniqueId')
-      .populate('approvedBy', 'name profile.avatar uniqueId');
+      .populate('uploadedBy', 'name displayName')
+      .populate('approvedBy', 'name displayName');
     
     if (!resource || !(await canReadContent(req, resource, 'uploadedBy', 'approved'))) {
       return res.status(404).json({ error: 'Resource not found' });
@@ -203,7 +203,7 @@ router.post('/', authenticateToken, async (req, res) => {
     const resource = new Resource(resourceData);
     await resource.save();
     
-    await resource.populate('uploadedBy', 'name profile.avatar uniqueId');
+    await resource.populate('uploadedBy', 'name displayName');
     
     res.status(201).json({
       success: true,
@@ -260,7 +260,7 @@ router.put('/:id', authenticateToken, async (req, res) => {
       req.params.id,
       update,
       { new: true, runValidators: true }
-    ).populate('uploadedBy', 'name profile.avatar uniqueId');
+    ).populate('uploadedBy', 'name displayName');
     
     res.json({
       success: true,
@@ -290,6 +290,7 @@ router.delete('/:id', authenticateToken, async (req, res) => {
     }
     
     await Resource.findByIdAndDelete(req.params.id);
+    await UserEngagement.deleteMany({ contentType: 'Resource', contentId: req.params.id });
     await Comment.deleteMany({ contentType: 'resource', contentId: req.params.id });
     
     res.json({
@@ -302,148 +303,47 @@ router.delete('/:id', authenticateToken, async (req, res) => {
   }
 });
 
-// POST /api/resources/:id/view - increment view count (for Video, Tutorial, Tool)
-// ONLY counts once per user - tracks when user clicks the view/open button
-router.post('/:id/view', authenticateToken, async (req, res) => {
-  try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({ error: 'Invalid resource ID' });
-    }
-    
-    const userId = req.user.userId;
-    const resourceId = req.params.id;
-    
-    // Check if user already viewed this resource
-    const existingEngagement = await UserEngagement.findOne({
-      user: userId,
-      contentType: 'Resource',
-      contentId: resourceId
-    });
-    
-    // Only increment if user hasn't viewed before
-    if (!existingEngagement || !existingEngagement.viewed) {
-      // Update or create engagement record
-      await UserEngagement.findOneAndUpdate(
-        { user: userId, contentType: 'Resource', contentId: resourceId },
-        { 
-          user: userId,
-          contentType: 'Resource',
-          contentId: resourceId,
-          viewed: true,
-          viewedAt: new Date(),
-          lastEngagedAt: new Date()
-        },
-        { upsert: true, new: true }
-      );
-      
-      // Increment the view count on the resource
-      const resource = await Resource.findByIdAndUpdate(
-        resourceId,
-        { $inc: { views: 1 } },
-        { new: true }
-      );
-      
-      if (!resource) {
-        return res.status(404).json({ error: 'Resource not found' });
+// A valid ObjectId alone is never a reason to create a durable record.
+const { authorizeParent } = require('../middleware/parentAccess');
+const { engagementWriteLimit } = require('../middleware/rateLimit');
+const allowRead = authorizeParent(req => ({ type: 'resource', id: req.params.id }));
+for (const [action, field, counter, flag] of [
+  ['view', 'viewed', 'views', 'newView'],
+  ['download', 'downloaded', 'downloadCount', 'newDownload'],
+]) {
+  router.post('/:id/' + action, authenticateToken, engagementWriteLimit, allowRead, async (req, res) => {
+    const { id, item } = req.parent;
+    const key = { user: req.user.userId, contentType: 'Resource', contentId: id };
+    try {
+      // The unique compound index and the pre-update value make simultaneous
+      // clicks by the same member count once.
+      const now = new Date();
+      const update = { $set: { [field]: true, [field + 'At']: now, lastEngagedAt: now } };
+      let before;
+      try {
+        before = await UserEngagement.findOneAndUpdate(key, update, { upsert: true, new: false });
+      } catch (error) {
+        if (error.code !== 11000) throw error;
+        before = await UserEngagement.findOneAndUpdate(key, update, { new: false });
+        if (!before) throw error;
       }
-      
-      res.json({
-        success: true,
-        message: 'View count updated',
-        views: resource.views,
-        newView: true
-      });
-    } else {
-      // User already viewed this resource
-      const resource = await Resource.findById(resourceId);
-      
+      const first = !before?.[field];
+      const filter = { _id: id, status: item.status };
+      const resource = first
+        ? await Resource.findOneAndUpdate(filter, { $inc: { [counter]: 1 } }, { new: true })
+        : await Resource.findOne(filter).select(counter);
       if (!resource) {
-        return res.status(404).json({ error: 'Resource not found' });
+        if (!await Resource.exists({ _id: id })) await UserEngagement.deleteOne(key);
+        else if (first) await UserEngagement.updateOne({ ...key, [field + 'At']: now },
+          { $unset: { [field + 'At']: 1 }, $set: { [field]: false } });
+        return res.status(404).json({ error: '资源已下架或不可见。' });
       }
-      
-      res.json({
-        success: true,
-        message: 'Already viewed',
-        views: resource.views,
-        newView: false
-      });
+      return res.json({ success: true, [counter]: resource[counter], [flag]: first,
+        message: first ? 'Count updated' : 'Already counted' });
+    } catch {
+      return res.status(503).json({ error: '暂时无法记录资源使用情况。' });
     }
-  } catch (error) {
-    console.error('Error updating view count:', error);
-    res.status(500).json({ error: 'Failed to update view count', details: error.message });
-  }
-});
+  });
+}
 
-// POST /api/resources/:id/download - increment download count
-// ONLY counts once per user - tracks when user clicks the download button
-router.post('/:id/download', authenticateToken, async (req, res) => {
-  try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({ error: 'Invalid resource ID' });
-    }
-    
-    const userId = req.user.userId;
-    const resourceId = req.params.id;
-    
-    // Check if user already downloaded this resource
-    const existingEngagement = await UserEngagement.findOne({
-      user: userId,
-      contentType: 'Resource',
-      contentId: resourceId
-    });
-    
-    // Only increment if user hasn't downloaded before
-    if (!existingEngagement || !existingEngagement.downloaded) {
-      // Update or create engagement record
-      await UserEngagement.findOneAndUpdate(
-        { user: userId, contentType: 'Resource', contentId: resourceId },
-        { 
-          user: userId,
-          contentType: 'Resource',
-          contentId: resourceId,
-          downloaded: true,
-          downloadedAt: new Date(),
-          lastEngagedAt: new Date()
-        },
-        { upsert: true, new: true }
-      );
-      
-      // Increment the download count on the resource
-      const resource = await Resource.findByIdAndUpdate(
-        resourceId,
-        { $inc: { downloadCount: 1 } },
-        { new: true }
-      );
-      
-      if (!resource) {
-        return res.status(404).json({ error: 'Resource not found' });
-      }
-      
-      res.json({
-        success: true,
-        message: 'Download count updated',
-        downloadCount: resource.downloadCount,
-        newDownload: true
-      });
-    } else {
-      // User already downloaded this resource
-      const resource = await Resource.findById(resourceId);
-      
-      if (!resource) {
-        return res.status(404).json({ error: 'Resource not found' });
-      }
-      
-      res.json({
-        success: true,
-        message: 'Already downloaded',
-        downloadCount: resource.downloadCount,
-        newDownload: false
-      });
-    }
-  } catch (error) {
-    console.error('Error updating download count:', error);
-    res.status(500).json({ error: 'Failed to update download count', details: error.message });
-  }
-});
-
-module.exports = router; 
+module.exports = router;

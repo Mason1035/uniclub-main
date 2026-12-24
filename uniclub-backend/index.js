@@ -4,7 +4,6 @@ const cors = require('cors');
 const mongoose = require('mongoose');
 const User = require('./models/User');
 const EnrolledUser = require('./models/EnrolledUser');
-const path = require('path');
 const authenticateToken = require('./middleware/auth');
 const requireAdmin = require('./middleware/admin');
 const { startDailyNewsScheduler } = require('./jobs/dailyNewsScheduler');
@@ -25,10 +24,8 @@ app.use(require('./routes/llmGateway').createLlmGateway());
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ limit: '10mb', extended: true }));
 
-// Serve uploads as static files
-app.use('/uploads', express.static(path.join(__dirname, 'public', 'uploads')));
-// Specifically serve avatar files (ensure avatars subdirectory is accessible)
-app.use('/uploads/avatars', express.static(path.join(__dirname, 'public', 'uploads', 'avatars')));
+// Attachments and avatars must pass the owner/visibility checks on the API.
+app.use('/uploads', (req, res) => res.sendStatus(404));
 
 // Log only important requests (disable body logging for performance)
 app.use((req, res, next) => {
@@ -279,6 +276,10 @@ if (require.main === module) {
       quantificationRouter.service.run(s => s.cleanup()).catch(() => console.error('[quantification] cleanup deferred'));
     }, 15 * 60 * 1000);
     cleanupTimer.unref();
+    const cleanupMedia = () => require('./services/SocialMediaStore').reconcile()
+      .catch(() => console.error('SOCIAL_MEDIA_RECONCILIATION_FAILED'));
+    cleanupMedia();
+    setInterval(cleanupMedia, 60 * 60 * 1000).unref();
     // ECS currently runs one persistent process. The database lease and unique
     // day job still fence duplicate instances. Development reloads never make
     // automatic paid calls; explicit admin/CLI/Cron execution remains available.

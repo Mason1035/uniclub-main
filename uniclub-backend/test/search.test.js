@@ -171,7 +171,7 @@ test('social visibility respects enrollment, authorship and accepted follows, ne
     ...['deleted', 'flagged', 'pending', 'archived'].map(status => row(status, { content: '动态', author: member, visibility: 'public', status })),
   ];
   assert.deepEqual(new Set((await search('动态', context)).results.map(item => item.id)), new Set(['public', 'club', 'friend', 'own']));
-  assert.deepEqual((await search('动态', { userId: other, now })).results.map(item => item.id).sort(), ['public', 'stranger']);
+  assert.deepEqual((await search('动态', { userId: other, now })).results.map(item => item.id).sort(), []);
   await assert.rejects(search('动态', {}), /Authentication required/);
 });
 

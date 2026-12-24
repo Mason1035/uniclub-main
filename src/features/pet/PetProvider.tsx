@@ -10,6 +10,7 @@ import type { PetAPI, PetHandle } from './types';
 // token while an auth:changed request is still in progress.
 function matchesIdentity(token: string, userId: string): boolean {
   try {
+    if (token.startsWith('web:')) return token.split(':')[1] === userId;
     const payload = JSON.parse(atob(token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
     return payload.userId === userId;
   } catch { return false; }

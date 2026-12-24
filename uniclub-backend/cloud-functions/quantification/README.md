@@ -1,6 +1,6 @@
 # ClassHub 量化材料云函数接入
 
-> Activities V2 安全扩展：新版网站可用服务器专用 `CLASSHUB_SCF_AUTH_SECRET` 调用两个函数。启用该变量后所有调用均校验 `X-ClassHub-Service-Auth` 和固定 Bucket / Region；活动图片必须启用鉴权且返回 `secured: true`。下文的开放量化模式只为原部署兼容，不能用于具有 `activity/` 权限的角色。部署顺序、IAM、CORS、历史目录白名单及真实云端 **NOT TESTED** 边界见 [活动媒体技术说明](../../../docs/activity-v2/ACTIVITY_V2_COS.md)。
+服务器和两个云函数必须配置相同的服务端鉴权密钥。任何缺失、过短或不匹配的密钥都会使请求失败。浏览器只接收由服务器授权的单对象短期地址，不接收运行角色密钥。网站作业提交使用独立的存储适配器，不走本协议。
 
 ## 管理员如何配置
 
@@ -21,22 +21,17 @@
 
 当前部署应由一个网站后端进程管理配置；已有文件或未清理上传时不允许直接更换桶/地域。修改目录只作用于新上传，确认旧上传及下载旧材料时使用数据库记录中的旧目录；云角色应仍允许访问这些历史目录。
 
-## Function URL 调用与本地云函数源码
+## 服务端信任配置和升级顺序
 
-SCF Function URL 的腾讯云传输授权方式沿用现有部署；应用层支持服务器共享密钥校验。未配置 `CLASSHUB_SCF_AUTH_SECRET` 时，量化调用保留旧普通 GET 接口兼容；配置后网站发送 `X-ClassHub-Service-Auth`，两个函数校验后才允许访问。活动业务必须采用该受保护模式并返回 `secured: true`，不能在旧开放模式下追加活动权限。量化原响应仍不要求 `integrationVersion`。
-
-在网站填写六项配置，保存后点击“检查已保存配置”。检查只读取接口，不上传或删除真实文件。通过表示凭证及列表接口可访问；实际 ZIP 上传、确认和下载还依赖运行角色权限及 COS 跨域配置。
-
-仓库源码支持上述受保护模式，并保留未配置新 secret 时的量化兼容分支。重新部署时先按活动媒体技术说明完成 server auth、固定 Bucket/Region 与实际历史目录白名单：
-
-- 上传凭证函数使用 `upload-token/index.py`，Python 入口 `index.main_handler`，无第三方依赖。
-- 下载函数使用 Node.js Web 函数；部署包根目录包含 `scf_bootstrap`、`package.json`、`package-lock.json`、`src/app.js`、`node_modules/`。在 `download/` 运行 `npm ci --omit=dev`、`chmod +x scf_bootstrap`，再打包目录内文件，避免多套一层目录。
-
-桶、地域和目录通过网站服务器的请求参数传给 SCF。运行角色提供的 `TENCENTCLOUD_SECRETID`、`TENCENTCLOUD_SECRETKEY` 和 `TENCENTCLOUD_SESSIONTOKEN` 保留，用于访问 COS。SCF 的 IAM、运行环境以及 COS 跨域规则仍在腾讯云控制台配置。
+1. 在运维环境中分别确认上传和下载函数的 HTTPS 根地址。网站服务器设置 `CLASSHUB_TRUSTED_SCF_TOKEN_ENDPOINT` 与 `CLASSHUB_TRUSTED_SCF_FUNCTION_URL`。只使用环境变量部署时也可由 `SCF_TOKEN_ENDPOINT` 与 `SCF_FUNCTION_URL` 提供初始信任地址。网页配置只能匹配受信地址。禁止重定向。
+2. 网站后端和两个函数设置同一份高强度随机值 `CLASSHUB_SCF_AUTH_SECRET`，至少 32 个字符。函数分别配置固定的 `COS_BUCKET`、`COS_REGION` 和逗号分隔的 `COS_QUANTIFICATION_PREFIXES`，包括实际在用的历史目录。活动图片只许使用独立的 `activity/` 前缀。不要将密钥、带签名的链接或运行凭据写入日志、VITE 变量或仓库。
+3. 新部署使用协议 3。上传函数为 Python 入口 `index.main_handler`，须在与云端一致的 Linux/Python 环境把 `upload-token/requirements.txt` 的依赖打入包或依赖层。下载函数在 `download/` 中执行 `npm ci --omit=dev` 和 `chmod +x scf_bootstrap`，部署包以该目录内容为根。仅授予运行角色各自所需的桶和目录访问权限，保留 COS 私有读写。应用层鉴权始终生效。
+4. 从已开启鉴权的协议 2 迁移时，可先在网站服务器设置 `CLASSHUB_SCF_ALLOW_SECURED_V2=true` 并更新后端。该兼容模式只接受固定端点且明确声明 `secured: true` 的版本 2，旧上传函数的临时凭据只供后端签名。两个函数均切换到协议 3 后去掉此开关并重启后端。不得回退到无鉴权函数。
+5. 在后台点击“检查已保存配置”。此操作核实受保护的上传服务及列表接口，不会修改存储桶。使用独立测试桶验证直传、确认、下载和拒绝访问。配置变更前保留上一版受保护函数和服务器配置供回滚。若旧环境曾允许匿名访问，应检查访问日志，撤销仍有效的暴露凭据并轮换相关密钥。
 
 ## 上传、确认与下载流程
 
-学生上传继续使用上传凭证函数的 COS 临时凭证，网站服务器只向已登录且拥有本次上传会话的用户签发精确 PUT/分片地址。新材料以 `上传目录/原文件名.zip` 保存，不再写入多层 ID/staging 路径。上传角色只执行写入和分片操作。
+网站后端先核验登录身份、收集期和上传会话所有权，再向上传函数申请精确的单对象 PUT 或分片地址。新材料以 `上传目录/原文件名.zip` 保存，不再写入多层 ID/staging 路径。上传角色只执行写入和分片操作。
 
 确认提交通过下载函数 `/download` 的签名地址执行有界 Range GET，取得总大小、ETag 和 ZIP 目录结构；GET 签名不用于 HEAD。读取由下载角色授权，不再要求上传角色具有 HeadObject、GetObject 或 PutObjectCopy 权限。平铺文件已经位于正式路径，核验后直接保存网站提交记录。
 
@@ -54,40 +49,10 @@ COS 中已有同名文件时提示修改文件名；网站签名带 `x-cos-forbi
 - COS 维持私有读写；浏览器跨域规则允许实际网站 Origin、PUT，以及 Content-Type、x-cos-acl、x-cos-forbid-overwrite、x-cos-meta-classhub-upload。继续使用原 COS SDK 模式时保留 Authorization、x-cos-security-token 的允许规则。
 - SCF 模式“清理过期上传”处理网站过期会话与未完成分片，COS 中的材料保留。原 COS 模式的清理和封存逻辑保留。
 
-## 请求及响应
+## 协议 3
 
-所有云函数请求都由网站服务器发起。配置 `CLASSHUB_SCF_AUTH_SECRET` 后通过专用 header 传递应用层鉴权，不在 URL/query/body 暴露密钥；未配置时仅量化旧兼容调用不添加该 header。ClassHub 登录 JWT 用于网站自身 API，COS 临时凭据用于对象签名；二者均不替代 SCF 的应用层鉴权。
+网站后端对全部请求发送 `X-ClassHub-Service-Auth`。函数不接收网站登录令牌。上传端 GET 只返回协议标识和已校验的目标信息。POST 只处理指定前缀内的上传签名、初始化、列分片、完成、取消及旧材料恢复。上传签名绑定路径、字节数和类型，有效期 300 秒。活动图片单张最多 10 MiB，量化 ZIP 每片最多 20 MiB，最多 25 片。旧材料恢复只允许后端向平铺 ZIP 目标写入最多 500 MiB。
 
-### 上传凭证 GET 根地址
+下载端 `/list` 限量化目录，`/download` 只为限定路径中存在的对象签发 300 秒 GET 地址。网站根据提交记录决定访问权，再校验返回地址的协议、存储桶域名、完整对象路径及签名参数。所有响应禁止缓存。
 
-参数：`bucket`、`region`、`prefix`。
-
-```json
-{"success":true,"bucket":"example-1234567890","region":"ap-guangzhou","credentials":{"TmpSecretId":"临时值","TmpSecretKey":"临时值","Token":"临时值"}}
-```
-
-该响应只在网站服务器内使用。学生初始化/刷新接口返回 `mode: "signed"` 和时间信息，不返回 SecretKey。每个 PUT/分片经登录用户身份、收集期和会话校验后，网站签发 300 秒 URL，绑定方法、对象键、分片编号、UploadId、Content-Type；单文件上传还绑定私有 ACL、禁止覆盖和上传编号。文件字节直传 COS，继续显示进度和支持取消。
-
-### GET /list
-
-参数：`bucket`、`region`、`prefix`，可选 `limit`（1–1000）、`marker`。
-
-```json
-{"success":true,"prefix":"quantification/","count":0,"files":[],"nextMarker":""}
-```
-
-返回一页 ZIP 文件；`nextMarker` 非空时可请求下一页。旧 staging 文件可兼容读取；网站会标记旧临时路径，并对已恢复的副本去重。网站连接检查使用 `limit=1`；名单、已提交/未提交统计继续以网站数据库中的真实用户及已确认提交为准，不将桶内文件名视为身份。
-
-### GET /download
-
-参数：`bucket`、`region`、`prefix`、完整 `key`，可选 `filename`。检查目标存在后返回 300 秒 COS URL。
-
-```json
-{"success":true,"name":"学号_姓名.zip","url":"https://对应COS域名/对象路径?签名参数"}
-```
-
-网页使用提交编号请求网站 API，后端从数据库取存储键并执行本人/管理员权限校验；学生不能指定任意桶或 key。返回 URL 再次检查桶、地域、对象路径和签名参数。
-
-## 验证范围
-
-配套自动化测试使用临时配置文件、内存数据、模拟 COS 和真实 COS SDK 签名，不访问真实 Mongo 或腾讯云。涵盖站内权限、六项配置持久化、旧配置字段兼容、三个普通 SCF GET 请求、无版本标记的原接口响应、并发/过期配置版本拒绝、地址校验、COS 分片签名、ZIP 确认以及历史目录下载。真实 SCF 部署、运行角色、COS 跨域和真实大文件上传需在部署后验收。
+见[活动图片存储说明](../../../docs/activity-v2/ACTIVITY_V2_COS.md)。本地单元测试不改动真实 COS 或业务记录，不能替代云端版本、角色和跨域配置验收。

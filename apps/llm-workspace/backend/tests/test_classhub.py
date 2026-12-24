@@ -40,6 +40,14 @@ class ClassHubTests(unittest.TestCase):
             self.assertEqual(self.call(path, role='admin', method='POST').status_code, 200, path)
         self.assertEqual(self.call('/api/chat/completions', method='POST').status_code, 200)
 
+    def test_unmetered_provider_aliases_are_not_member_routes(self):
+        from open_webui.utils.classhub import configuration_path
+
+        for path in ['/api/embeddings', '/api/v1/embeddings', '/api/message', '/api/v1/messages', '/api/message/count_tokens', '/api/v1/messages/count_tokens', '/api/models/unload', '/api/v1/audio/transcriptions', '/api/v1/images/edit']:
+            self.assertTrue(configuration_path(path, 'POST'), path)
+        for path in ['/api/chat/completions', '/openai/chat/completions', '/openai/responses', '/api/v1/images/generations']:
+            self.assertFalse(configuration_path(path, 'POST'), path)
+
     def test_no_first_member_promotion_and_account_isolation(self):
         a = self.call('/api/v1/chats/').json()
         b = self.call('/api/v1/chats/', sub='222222222222222222222222').json()
@@ -152,6 +160,80 @@ class ClassHubTests(unittest.TestCase):
                 await check_model('new-admin-model')
         with patch.dict(os.environ, {'CLASSHUB_MODE': 'true'}), patch('open_webui.utils.classhub.allowed_model_ids', new_callable=AsyncMock) as allowed:
             allowed.return_value = set(MODEL_IDS)
+            asyncio.run(verify())
+
+    def test_provider_reservation_rejects_unbounded_output_and_reserves_safe_payloads(self):
+        import os
+        from unittest.mock import AsyncMock, patch
+        from fastapi import HTTPException
+        from open_webui.utils.classhub import reserve_classhub_completion
+
+        user = SimpleNamespace(id='111111111111111111111111')
+        async def verify():
+            payload = {'model': 'deepseek-v4-1-flash-1017-uncensored', 'messages': [{'role': 'user', 'content': 'hello'}]}
+            reservation = await reserve_classhub_completion(user, payload)
+            self.assertEqual(payload['max_tokens'], 4096)
+            self.assertEqual(reservation.call_id, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')
+            self.assertGreaterEqual(quota.await_args.args[2]['amount'], 4096)
+            with self.assertRaises(HTTPException):
+                await reserve_classhub_completion(user, {**payload, 'max_tokens': 4097})
+            with self.assertRaises(HTTPException):
+                await reserve_classhub_completion(user, {'model': 'gpt-6.2-sol', 'input': 'hello', 'previous_response_id': 'unmetered-history'})
+        with patch.dict(os.environ, {'CLASSHUB_MODE': 'true'}), patch('open_webui.utils.classhub._quota_call', new_callable=AsyncMock) as quota:
+            quota.return_value = {'callId': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'reservedTokens': 6000}
+            asyncio.run(verify())
+
+    def test_image_reservation_and_generated_storage_are_bounded(self):
+        import os
+        from unittest.mock import AsyncMock, patch
+        from fastapi import HTTPException
+        from open_webui.utils.classhub import (
+            CLASSHUB_GENERATED_FILE_BYTE_LIMIT,
+            classhub_generated_metadata,
+            reserve_classhub_image,
+        )
+
+        user = SimpleNamespace(id='111111111111111111111111')
+        async def verify():
+            reservation = await reserve_classhub_image(user, 'draw a safe diagram', 1, '1024x1024')
+            self.assertEqual(reservation.reserved_tokens, 10000)
+            self.assertEqual((await classhub_generated_metadata(user, b'image', {'chat_id': 'one'}))['classhub_generated'], True)
+            with self.assertRaises(HTTPException):
+                await reserve_classhub_image(user, 'too many', 2, '1024x1024')
+            with self.assertRaises(HTTPException):
+                await classhub_generated_metadata(user, b'x' * (CLASSHUB_GENERATED_FILE_BYTE_LIMIT + 1), {})
+            stored.return_value = [SimpleNamespace(filename='generated-image.png', meta={'size': 1024})] * 20
+            with self.assertRaises(HTTPException):
+                await classhub_generated_metadata(user, b'image', {})
+        with (
+            patch.dict(os.environ, {'CLASSHUB_MODE': 'true'}),
+            patch('open_webui.utils.classhub._quota_call', new_callable=AsyncMock) as quota,
+            patch('open_webui.models.files.Files.get_files_by_user_id', new_callable=AsyncMock, return_value=[]) as stored,
+        ):
+            quota.return_value = {'callId': 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'reservedTokens': 10000}
+            asyncio.run(verify())
+
+    def test_stream_usage_split_chunks_and_unmeterable_options(self):
+        from unittest.mock import AsyncMock, patch
+        from fastapi import HTTPException
+        from open_webui.utils.classhub import ClassHubReservation, reserve_classhub_completion
+        import os
+        async def verify():
+            meter = ClassHubReservation('1' * 24, 'call', 4500)
+            meter.observe(b'data: {"response":{"usage":{"input')
+            meter.observe(b'_tokens":32,"output_tokens":15}}}\r\ndata: [DONE]\n')
+            await meter.settle()
+            await meter.settle()
+            quota.assert_awaited_once_with('settle', '1' * 24, {
+                'callId': 'call', 'usedTokens': 47, 'promptTokens': 32, 'completionTokens': 15,
+            })
+            for extra in [{'tools': [{'type': 'image_generation'}]}, {'n': 2}, {'background': True},
+                          {'conversation': 'external'}, {'input': [{'type': 'item_reference'}]},
+                          {'venice_parameters': {'enable_web_search': 'on'}}]:
+                with self.assertRaises(HTTPException):
+                    await reserve_classhub_completion(SimpleNamespace(id=meter.user_id), {'input': 'ok', **extra})
+            self.assertEqual(quota.await_count, 1)
+        with patch.dict(os.environ, {'CLASSHUB_MODE': 'true'}), patch('open_webui.utils.classhub._quota_call', new_callable=AsyncMock) as quota:
             asyncio.run(verify())
 
 if __name__ == '__main__':

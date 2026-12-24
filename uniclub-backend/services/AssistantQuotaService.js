@@ -23,6 +23,8 @@ function quotaView(entries,now){
   return {limit:LIMIT,windowHours:24,usedTokens,reservedTokens,remainingTokens,resetAt:times.length?new Date(Math.min(...times)).toISOString():null,blocked:remainingTokens===0};
 }
 function quotaError(quota){const error=new AiError('AI_QUOTA_EXCEEDED','近 24 小时 AI 可用额度不足（每人上限 100,000 token）。请等待额度滚动恢复，或缩短问题、历史对话和图片后重试。',429);error.quota=quota;return error;}
+const workspaceBusy=()=>new AiError('AI_BUSY','当前账号已有 AI 请求正在处理，请稍候再试。',409);
+const workspaceRateLimited=()=>new AiError('AI_RATE_LIMIT','近 24 小时 AI 请求次数已达上限，请稍后再试。',429);
 // UTF-8 bytes are a conservative bound for byte-tokenized text, with explicit
 // framing headroom. Images are <=1024 tokens each per current provider docs;
 // base64 transport bytes are not text tokens. Never display this as actual use.
@@ -83,6 +85,22 @@ class AssistantQuotaService{
     if(!row)throw unavailable();return quotaView(row.entries||[],this.clock());
   }
   async assertAvailable(userId){const quota=await this.status(userId);if(quota.blocked)throw quotaError(quota);return quota;}
+  async reserveAmount(userId,amount,{maxConcurrent=0,maxCalls=0,callId=randomUUID()}={}){
+    if(!Number.isSafeInteger(amount)||amount<=0||amount>LIMIT)throw new AiError('INVALID_INPUT','AI 额度预留值无效。',400);
+    if(!Number.isSafeInteger(maxConcurrent)||maxConcurrent<0||!Number.isSafeInteger(maxCalls)||maxCalls<0)throw new AiError('INVALID_INPUT','AI 限流参数无效。',400);
+    const {quota}=await this.mutate(userId,(entries,now)=>{
+      const view=quotaView(entries,now);
+      const workspace=entries.filter(entry=>entry.workspace);
+      // A lost worker keeps its budget hold, but cannot lock out the user all day.
+      const age=entry=>now.getTime()-new Date(entry.at).getTime();
+      if(maxConcurrent&&workspace.filter(entry=>entry.usedTokens==null&&age(entry)<600000).length>=maxConcurrent)throw workspaceBusy();
+      if(maxCalls&&workspace.length>=maxCalls)throw workspaceRateLimited();
+      if(workspace.filter(entry=>age(entry)<60000).length>=8)throw new AiError('AI_RATE_LIMIT','工作区请求过于频繁，请稍后再试。',429);
+      if(view.remainingTokens<amount)throw quotaError(view);
+      entries.push({callId,at:now,reservedTokens:amount,usedTokens:null,workspace:true});
+    });
+    return {callId,reservedTokens:amount,quota};
+  }
   async reserve(userId,messages,maxTokens){
     const input=inputTokenUpperBound(messages),requested=Number.isSafeInteger(maxTokens)&&maxTokens>0?maxTokens:4096;
     const callId=randomUUID();

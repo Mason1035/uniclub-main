@@ -4,6 +4,7 @@ export interface ContentAuthor {
   _id: string;
   name: string;
   uniqueId?: string;
+  avatarUrl?: string;
   profile?: { avatar?: { data: string; contentType?: string } };
 }
 

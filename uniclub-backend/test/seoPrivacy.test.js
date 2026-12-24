@@ -22,18 +22,23 @@ function stub(name, exports) {
 }
 stub('../models/User', { findById() {
   return { select() { return this; },
-    then(resolve, reject) { return Promise.resolve({ tokenVersion: 0, isEnrolled: true }).then(resolve, reject); } };
+    then(resolve, reject) { return Promise.resolve({ tokenVersion: 0, isEnrolled: true, uniqueId: '100100' }).then(resolve, reject); } };
 } });
-stub('../models/Follow', { findOne: async () => follows ? { status: 'accepted' } : null });
-stub('../models/SocialPost', { findById() { return { populate(_path, fields) {
-  population = fields;
-  const publicAuthor = { _id: author._id };
-  for (const field of fields.split(' ')) {
-    if (field === 'profile.avatar') publicAuthor.profile = { avatar: author.profile.avatar };
-    else publicAuthor[field] = author[field];
-  }
-  return Promise.resolve({ _id: postId, author: publicAuthor, visibility, content: '班级动态' });
-} }; } });
+stub('../models/EnrolledUser', { exists: async () => true });
+stub('../models/Follow', { distinct: async () => follows ? [authorId] : [] });
+stub('../models/SocialPost', { findOne(query) {
+  return {
+    select() { return this; },
+    populate(path, fields) { if (path === 'author') population = fields; return this; },
+    lean() {
+      assert.equal(query.status, 'active');
+      if (!query.$or.some(condition => (!condition.visibility || condition.visibility === visibility) &&
+          (!condition.author || condition.author === authorId || condition.author.$in?.includes(authorId)))) return null;
+      // Intentionally over-return a user from the fixture to exercise the DTO boundary.
+      return { _id: postId, author, visibility, content: '班级动态' };
+    },
+  };
+} });
 const headers = require('../middleware/privateResponseHeaders');
 const auth = require('../middleware/auth');
 const { checkPostPrivacy } = require('../middleware/privacy');
@@ -80,18 +85,18 @@ test('social detail retains visible author fields without returning author crede
   const response = await request('/api/social/posts/' + postId, memberId);
   assert.equal(response.status, 200); assertPrivacy(response);
   const body = await response.json();
-  assert.equal(population, 'name uniqueId profile.avatar');
+  assert.equal(population, 'name displayName profile.avatar.contentType');
   assert.equal(body.post.author.name, author.name);
-  assert.equal(body.post.author.uniqueId, author.uniqueId);
-  assert.deepEqual(body.post.author.profile, { avatar: author.profile.avatar });
+  assert.equal(body.post.author.uniqueId, undefined);
+  assert.equal(body.post.author.profile, undefined);
   for (const field of ['email', 'passwordHash', 'tokenVersion', 'settings']) assert.equal(body.post.author[field], undefined);
 });
 test('existing private/friends/own post access rules still work after projection', async () => {
   visibility = 'private';
-  assert.equal((await request('/api/social/posts/' + postId, memberId)).status, 403);
+  assert.equal((await request('/api/social/posts/' + postId, memberId)).status, 404);
   assert.equal((await request('/api/social/posts/' + postId, authorId)).status, 200);
   visibility = 'friends';
-  assert.equal((await request('/api/social/posts/' + postId, memberId)).status, 403);
+  assert.equal((await request('/api/social/posts/' + postId, memberId)).status, 404);
   follows = true;
   assert.equal((await request('/api/social/posts/' + postId, memberId)).status, 200);
 });

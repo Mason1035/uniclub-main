@@ -10,9 +10,8 @@ function createApp({ env = process.env, Cos = COS } = {}) {
     next();
   });
   const secret = env.CLASSHUB_SCF_AUTH_SECRET || '';
-  const secured = secret.length >= 32;
+  const secured = secret.trim().length >= 32 && Boolean(env.COS_BUCKET && env.COS_REGION);
   app.use((req, res, next) => {
-    if (!secret) return next(); // Legacy quantification rollout compatibility.
     const supplied = Buffer.from(req.get('X-ClassHub-Service-Auth') || '');
     const expected = Buffer.from(secret);
     if (!secured || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) return res.status(403).json({ success: false, message: 'Forbidden' });
@@ -28,11 +27,9 @@ function createApp({ env = process.env, Cos = COS } = {}) {
     if (!['quantification', 'activity'].includes(business)) bad(400);
     if (business === 'activity' && (!secured || !env.COS_BUCKET || prefix !== 'activity/')) bad(403);
     if (business === 'quantification' && prefix.startsWith('activity/')) bad(400);
-    if (secret) {
-      const allowed = (env.COS_QUANTIFICATION_PREFIXES || 'quantification/').split(',').map(value => value.trim()).filter(Boolean);
-      if (bucket !== env.COS_BUCKET || region !== (env.COS_REGION || 'ap-guangzhou') || business === 'quantification' && !allowed.includes(prefix)) bad(403);
-    }
-    return { Bucket: bucket, Region: region, Prefix: prefix, business };
+    const allowed = (env.COS_QUANTIFICATION_PREFIXES || 'quantification/').split(',').map(value => value.trim()).filter(Boolean);
+    if (bucket !== env.COS_BUCKET || region !== env.COS_REGION || business === 'quantification' && !allowed.includes(prefix)) bad(403);
+    return { Bucket: env.COS_BUCKET, Region: env.COS_REGION, Prefix: prefix, business };
   };
   const client = () => {
     if (!env.TENCENTCLOUD_SECRETID || !env.TENCENTCLOUD_SECRETKEY || !env.TENCENTCLOUD_SESSIONTOKEN) throw new Error();
@@ -47,7 +44,7 @@ function createApp({ env = process.env, Cos = COS } = {}) {
       res.status(status).json({ success: false, message: status === 400 ? 'Invalid parameters' : status === 403 ? 'Forbidden' : status === 404 ? 'File not found' : 'Storage unavailable' });
     }
   };
-  app.get('/', (req, res) => res.json({ success: true, integrationVersion: 2, secured, service: 'classhub-quantification-download' }));
+  app.get('/', (req, res) => res.json({ success: true, integrationVersion: 3, secured, service: 'classhub-quantification-download' }));
   app.get('/list', wrap(async (req, res) => {
     const params = target(req);
     if (params.business !== 'quantification') { const error = new Error(); error.status = 400; throw error; }
@@ -57,13 +54,15 @@ function createApp({ env = process.env, Cos = COS } = {}) {
     const { business, ...storageTarget } = params;
     const data = await call(client(), 'getBucket', { ...storageTarget, MaxKeys: limit, ...(marker ? { Marker: marker } : {}) });
     const files = (data.Contents || []).filter(object => typeof object.Key === 'string' && object.Key.startsWith(params.Prefix) && object.Key.toLowerCase().endsWith('.zip')).map(object => ({ key: object.Key, name: object.Key.slice(params.Prefix.length), size: Number(object.Size || 0), lastModified: object.LastModified || '' }));
-    res.json({ success: true, integrationVersion: 2, secured, prefix: params.Prefix, count: files.length, files, nextMarker: data.IsTruncated === true || data.IsTruncated === 'true' ? data.NextMarker || '' : '' });
+    res.json({ success: true, integrationVersion: 3, secured, prefix: params.Prefix, count: files.length, files, nextMarker: data.IsTruncated === true || data.IsTruncated === 'true' ? data.NextMarker || '' : '' });
   }));
   app.get('/download', wrap(async (req, res) => {
     const params = target(req);
     const key = req.query.key, filename = req.query.filename;
     const activityKey = /^activity\/[a-f\d]{24}\/(?:cover|photos)\/[a-f\d]{24}(?:-thumb)?\.(?:jpg|png|webp)$/;
-    const allowedKey = params.business === 'activity' ? activityKey.test(key) : /\.zip$/i.test(key);
+    const material = /^(?:[^/\\\x00-\x1f\x7f]{1,200}|[a-f\d]{24}\/[a-f\d]{24}\/(?:staging|submitted)\/[a-f\d]{24})\.zip$/i;
+    const allowedKey = typeof key === 'string' &&
+      (params.business === 'activity' ? activityKey.test(key) : material.test(key.slice(params.Prefix.length)));
     if (typeof key !== 'string' || key.length > 1024 || !key.startsWith(params.Prefix) || /[\x00-\x1f\x7f\\]/.test(key) || key.includes('..') || key.includes('//') || !allowedKey || filename !== undefined && (typeof filename !== 'string' || filename.length > 200 || /[\x00-\x1f\x7f/\\]/.test(filename))) { const error = new Error(); error.status = 400; throw error; }
     const cos = client();
     const object = { Bucket: params.Bucket, Region: params.Region, Key: key };
@@ -71,7 +70,7 @@ function createApp({ env = process.env, Cos = COS } = {}) {
     const name = filename || key.split('/').at(-1);
     const disposition = params.business === 'activity' ? 'inline' : `attachment; filename="quantification.zip"; filename*=UTF-8''${encodeURIComponent(name).replace(/'/g, '%27')}`;
     const data = await call(cos, 'getObjectUrl', { ...object, Sign: true, Expires: 300, Query: { 'response-content-disposition': disposition } });
-    res.json({ success: true, integrationVersion: 2, secured, business: params.business, name, url: data.Url });
+    res.json({ success: true, integrationVersion: 3, secured, business: params.business, name, url: data.Url });
   }));
   return app;
 }

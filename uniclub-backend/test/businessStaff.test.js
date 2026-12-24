@@ -70,6 +70,10 @@ function model(name) {
   };
 }
 for (const name of ['News', 'Resource', 'PastEvent', 'Announcement']) stub(`./models/${name}`, model(name));
+stub('./models/UserEngagement', { deleteMany: async filter => {
+  assert.deepEqual(filter, { contentType: 'Resource', contentId: itemId });
+  return { deletedCount: 0 };
+} });
 stub('./models/Comment', { aggregate: () => query([]), deleteMany: async () => ({ deletedCount: 0 }) });
 stub('./models/Notification', { countDocuments: () => query(0) });
 stub('./services/NewsCurationService', class {});

@@ -1,597 +1,135 @@
 const express = require('express');
 const router = express.Router();
-router.use(require('../middleware/activityReadAccess').createActivityReadAccess().content);
 const Comment = require('../models/Comment');
-// REMOVED CommentLike - comment likes disabled
-const News = require('../models/News');
-const Event = require('../models/Event');
-const Resource = require('../models/Resource');
-const SocialPost = require('../models/SocialPost');
 const User = require('../models/User');
-const Notification = require('../models/Notification');
 const { createUserNotification } = require('../utils/notificationPreferences');
-const NewsCurationService = require('../services/NewsCurationService');
-const jwt = require('jsonwebtoken');
-const authenticateToken = require('../middleware/auth');
+const authenticate = require('../middleware/auth');
+const { authenticateIfPresent } = require('../middleware/contentAccess');
+const { createCommentLimit, interactionLimit } = require('../middleware/rateLimit');
+const { authorizeParent } = require('../middleware/parentAccess');
 const { getCommentFilter } = require('../utils/commentFilter');
+const { authorFields, authorDto, isObjectId } = require('../utils/socialAccess');
 
-// Get comments for an article
-router.get('/article/:articleId', async (req, res) => {
-  try {
-    const { articleId } = req.params;
-    const { limit = 20, page = 1, sort = 'newest' } = req.query;
-    
-    // Define sort options
-    const sortOptions = {
-      newest: { createdAt: -1 },
-      oldest: { createdAt: 1 },
-      mostLiked: { 'likes.length': -1, createdAt: -1 },
-      mostReplied: { replyCount: -1, createdAt: -1 }
-    };
-    
-    // Get top-level comments (no parent)
-    const comments = await Comment.find({ 
-      articleId, 
-      parentCommentId: null, 
-      status: 'active' 
-    })
-      .populate('userId', 'name profile.avatar uniqueId')
-      .sort(sortOptions[sort] || sortOptions.newest)
-      .limit(parseInt(limit))
-      .skip((parseInt(page) - 1) * parseInt(limit));
-    
-    // Extract user ID if authenticated
-    const userId = req.user?.userId;
-    
-    // Get replies for each comment
-    const commentsWithReplies = await Promise.all(
-      comments.map(async (comment) => {
-        const replies = await Comment.find({ 
-          parentCommentId: comment._id, 
-          status: 'active' 
-        })
-          .populate('userId', 'name profile.avatar uniqueId')
-          .sort({ createdAt: 1 })
-          .limit(5); // Limit replies shown initially
-        
-        // Add user engagement status for replies
-        const repliesWithEngagement = replies.map(reply => ({
-          ...reply.toObject(),
-          userHasLiked: userId ? reply.likes.includes(userId) : false
-        }));
-        
-        return {
-          ...comment.toObject(),
-          replies: repliesWithEngagement,
-          replyCount: await Comment.countDocuments({ 
-            parentCommentId: comment._id, 
-            status: 'active' 
-          }),
-          userHasLiked: userId ? comment.likes.includes(userId) : false
-        };
-      })
-    );
-    
-    const totalComments = await Comment.countDocuments({ 
-      articleId, 
-      parentCommentId: null, 
-      status: 'active' 
-    });
-    
-    res.json({
-      comments: commentsWithReplies,
-      pagination: {
-        currentPage: parseInt(page),
-        totalPages: Math.ceil(totalComments / parseInt(limit)),
-        totalComments,
-        hasMore: parseInt(page) * parseInt(limit) < totalComments
-      }
-    });
-  } catch (error) {
-    console.error('Error fetching comments:', error);
-    res.status(500).json({ error: 'Failed to fetch comments' });
+const byContent = authorizeParent(({ params }) => ({
+  type: params.articleId ? 'news' : (['news', 'event', 'resource', 'social'].includes(params.contentType) ? params.contentType : null),
+  id: params.articleId || params.contentId,
+}), { discussion: true });
+const byComment = authorizeParent(({ params }) => ({ type: 'comment', id: params.commentId }));
+const run = fn => async (req, res) => {
+  try { await fn(req, res); }
+  catch { res.status(503).json({ error: '评论服务暂不可用，请稍后重试。' }); }
+};
+const pageNumber = (value, fallback, max) => Math.min(max, Math.max(1, parseInt(value, 10) || fallback));
+function view(row, req) {
+  const value = row.toObject?.() || row;
+  const { _id, contentId, contentType, articleId, text, createdAt, updatedAt,
+    likeCount, parentCommentId, editedAt, isEdited } = value;
+  return { _id, contentId, contentType, articleId, text, createdAt, updatedAt,
+    likeCount, parentCommentId, editedAt, isEdited,
+    userId: req.user ? authorDto(value.userId) : null,
+    userHasLiked: !!req.user && !!value.likes?.some(id => String(id) === req.user.userId) };
+}
+function thread({ type, id }, parentCommentId = null) {
+  // Old article-only rows must not make an unrelated modern comment readable.
+  const base = getCommentFilter(id, type);
+  if (type === 'news') return { status: 'active', parentCommentId, $or: [
+    { ...base, $or: [{ articleId: null }, { articleId: id }] },
+    { articleId: id, contentId: null, contentType: { $in: [null, 'news'] } },
+  ] };
+  return { ...base, articleId: null, parentCommentId };
+}
+const list = run(async (req, res) => {
+  const replying = !!req.parent.comment;
+  const page = pageNumber(req.query.page, 1, 10000);
+  const limit = pageNumber(req.query.limit, replying ? 10 : 20, 100);
+  const filter = thread(req.parent, req.parent.comment?._id);
+  const sort = replying || req.query.sort === 'oldest' ? { createdAt: 1 }
+    : req.query.sort === 'mostLiked' ? { likeCount: -1, createdAt: -1 } : { createdAt: -1 };
+  const [items, total] = await Promise.all([
+    Comment.find(filter).populate('userId', authorFields).sort(sort).skip((page - 1) * limit).limit(limit),
+    Comment.countDocuments(filter),
+  ]);
+  const rows = items.map(item => view(item, req));
+  if (req.params.articleId) {
+    await Promise.all(rows.map(async row => {
+      const replies = thread(req.parent, row._id);
+      const result = await Comment.find(replies).populate('userId', authorFields).sort({ createdAt: 1 }).limit(5);
+      row.replies = result.map(reply => view(reply, req));
+      row.replyCount = await Comment.countDocuments(replies);
+    }));
   }
+  res.json({
+    [replying ? 'replies' : 'comments']: rows,
+    pagination: { currentPage: page, totalPages: Math.ceil(total / limit), hasMore: page * limit < total,
+      [replying ? 'totalReplies' : 'totalComments']: total },
+  });
 });
+router.get('/article/:articleId', authenticateIfPresent, byContent, list);
+router.get('/:commentId/replies', authenticateIfPresent, byComment, list);
+router.get('/:contentType/:contentId', authenticateIfPresent, byContent, list);
+router.get('/:contentType/:contentId/count', authenticateIfPresent, byContent, run(async (req, res) => {
+  const count = await Comment.countDocuments(thread(req.parent));
+  res.json({ count, topLevelCount: count, totalCount: count });
+}));
 
-// Create a new comment
-router.post('/article/:articleId', authenticateToken, async (req, res) => {
-  try {
-    const { articleId } = req.params;
-    const { content } = req.body; // REMOVED parentComment - no replies allowed
-    const userId = req.user.userId;
-    
-    if (!content?.trim()) {
-      return res.status(400).json({ error: 'Content is required' });
-    }
-    
-    // Verify article exists
-    const article = await News.findById(articleId);
-    if (!article) {
-      return res.status(404).json({ error: 'Article not found' });
-    }
-    
-    // Verify user exists
-    const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-    
-    // Create comment
-    const comment = new Comment({
-      text: content,
-      contentId: articleId,
-      contentType: 'news',
-      articleId,
-      userId: userId,
-      parentCommentId: parentComment || null
-    });
-    
-    await comment.save();
-    
-    // Update user's comment count
-    await User.findByIdAndUpdate(userId, {
-      $inc: { 'socialStats.commentsPosted': 1 }
-    });
-    
-    // Create notification for article author if it's not the same user
-    if (article.author.toString() !== userId) {
-      await createUserNotification({
-        recipient: article.author,
-        type: 'comment_reply',
-        comment: comment._id,
-        article: articleId,
-        actor: userId
-      });
-    }
-    
-    // NO REPLY NOTIFICATIONS - replies removed
-    
-    // Populate author info for response
-    await comment.populate('userId', 'name profile.avatar uniqueId');
-    
-    // Trigger throttled engagement ranking update
-    NewsCurationService.updateEngagementRanking(false).catch(error => {
-      console.error('❌ Error updating engagement ranking:', error);
-    });
-    
-    res.status(201).json(comment);
-  } catch (error) {
-    console.error('Error creating comment:', error);
-    res.status(500).json({ error: 'Failed to create comment' });
+const textFor = body => typeof body?.content === 'string' ? body.content.trim() : '';
+const create = run(async (req, res) => {
+  const { type, id, item, Model } = req.parent;
+  const userId = req.user.userId;
+  const text = textFor(req.body);
+  if (!text || text.length > 2000) return res.status(400).json({ error: '评论应为 1 至 2000 字。' });
+  const parentCommentId = req.body.parentCommentId ?? req.body.parentComment ?? null;
+  if (parentCommentId !== null && (!isObjectId(parentCommentId) ||
+      !await Comment.exists({ ...thread(req.parent), _id: parentCommentId }))) {
+    return res.status(404).json({ error: '找不到可回复的评论。' });
   }
-});
-
-// COMMENT LIKE FUNCTIONALITY REMOVED
-
-// Get replies for a specific comment
-router.get('/:commentId/replies', async (req, res) => {
-  try {
-    const { commentId } = req.params;
-    const { limit = 10, page = 1 } = req.query;
-    
-    const replies = await Comment.find({ 
-      parentCommentId: commentId, 
-      status: 'active' 
-    })
-      .populate('userId', 'name profile.avatar uniqueId')
-      .sort({ createdAt: 1 })
-      .limit(parseInt(limit))
-      .skip((parseInt(page) - 1) * parseInt(limit));
-    
-    const totalReplies = await Comment.countDocuments({ 
-      parentCommentId: commentId, 
-      status: 'active' 
-    });
-    
-    res.json({
-      replies,
-      pagination: {
-        currentPage: parseInt(page),
-        totalPages: Math.ceil(totalReplies / parseInt(limit)),
-        totalReplies,
-        hasMore: parseInt(page) * parseInt(limit) < totalReplies
-      }
-    });
-  } catch (error) {
-    console.error('Error fetching replies:', error);
-    res.status(500).json({ error: 'Failed to fetch replies' });
+  const comment = await Comment.create({
+    text, userId, contentId: id, contentType: type, parentCommentId,
+    articleId: type === 'news' ? id : undefined,
+  });
+  await User.findByIdAndUpdate(userId, { $inc: { 'socialStats.commentsPosted': 1 } });
+  if (!parentCommentId) await Model.findByIdAndUpdate(id, { $inc: { comments: 1 } });
+  const author = item.author || item.organizer || item.uploadedBy;
+  const recipient = author?._id || author;
+  if (recipient && String(recipient) !== userId) {
+    const field = { news: 'article', resource: 'resource', social: 'post', event: 'event' }[type];
+    await createUserNotification({ recipient, type: 'comment_reply', comment: comment._id, actor: userId, [field]: id });
   }
+  if (type === 'news') require('../services/NewsCurationService').updateEngagementRanking(false).catch(() => {});
+  await comment.populate('userId', authorFields);
+  res.status(201).json(view(comment, req));
 });
+router.post('/article/:articleId', authenticate, createCommentLimit, byContent, create);
+router.post('/:contentType/:contentId', authenticate, createCommentLimit, byContent, create);
 
-// Update a comment (edit)
-router.put('/:commentId', authenticateToken, async (req, res) => {
-  try {
-    const { commentId } = req.params;
-    const { content } = req.body;
-    const userId = req.user.userId;
-    
-    if (!content?.trim()) {
-      return res.status(400).json({ error: 'Content is required' });
-    }
-    
-    const comment = await Comment.findById(commentId);
-    if (!comment) {
-      return res.status(404).json({ error: 'Comment not found' });
-    }
-    
-    // Check if user is the author
-    if (comment.userId.toString() !== userId) {
-      return res.status(403).json({ error: 'Not authorized to edit this comment' });
-    }
-    
-    // Update comment
-    comment.text = content;
-    comment.isEdited = true;
-    comment.editedAt = new Date();
-    await comment.save();
-    
-    // Populate author info for response
-    await comment.populate('userId', 'name profile.avatar uniqueId');
-    
-    res.json(comment);
-  } catch (error) {
-    console.error('Error editing comment:', error);
-    res.status(500).json({ error: 'Failed to edit comment' });
-  }
-});
-
-// Delete a comment (hard delete - permanent removal)
-router.delete('/:commentId', authenticateToken, async (req, res) => {
-  try {
-    const { commentId } = req.params;
-    const userId = req.user.userId;
-    
-    const comment = await Comment.findById(commentId);
-    if (!comment) {
-      return res.status(404).json({ error: 'Comment not found' });
-    }
-    
-    // Check if user is the author
-    if (comment.userId.toString() !== userId) {
-      return res.status(403).json({ error: 'Not authorized to delete this comment' });
-    }
-    
-    // Get content type for content counter update
-    const { contentId, contentType } = comment;
-    
-    // Hard delete the comment and all its replies
-    await Comment.deleteMany({
-      $or: [
-        { _id: commentId },
-        { parentCommentId: commentId }
-      ]
-    });
-    
-    // NO COMMENT LIKES TO DELETE - likes removed
-    
-    // Decrease user's comment count
-    await User.findByIdAndUpdate(userId, {
-      $inc: { 'socialStats.commentsPosted': -1 }
-    });
-    
-    // Update content item's comment count
-    let ModelRef = null;
-    switch (contentType) {
-      case 'news':
-        ModelRef = News;
-        break;
-      case 'event':
-        ModelRef = Event;
-        break;
-      case 'resource':
-        ModelRef = Resource;
-        break;
-      case 'social':
-        ModelRef = SocialPost;
-        break;
-    }
-    
-    if (ModelRef) {
-      await ModelRef.findByIdAndUpdate(contentId, {
-        $inc: { comments: -1 }
-      });
-    }
-    
-    res.json({ message: 'Comment deleted successfully' });
-  } catch (error) {
-    console.error('Error deleting comment:', error);
-    res.status(500).json({ error: 'Failed to delete comment' });
-  }
-});
-
-// Track comment view
-router.put('/:commentId/view', authenticateToken, async (req, res) => {
-  try {
-    const { commentId } = req.params;
-    const userId = req.user.userId;
-    
-    const comment = await Comment.findById(commentId);
-    if (!comment) {
-      return res.status(404).json({ error: 'Comment not found' });
-    }
-    
-    // For view tracking, increment views counter directly
-    comment.views = (comment.views || 0) + 1;
-    
-    await comment.save();
-    
-    res.json({ views: comment.views });
-  } catch (error) {
-    console.error('Error tracking comment view:', error);
-    res.status(500).json({ error: 'Failed to track comment view' });
-  }
-});
-
-// Generic routes for multiple content types
-
-// Get comments for any content type
-router.get('/:contentType/:contentId', async (req, res) => {
-  try {
-    const { contentType, contentId } = req.params;
-    const { limit = 20, page = 1, sort = 'newest' } = req.query;
-    
-    // Validate contentType
-    if (!['news', 'event', 'resource', 'social'].includes(contentType)) {
-      return res.status(400).json({ error: 'Invalid content type' });
-    }
-    
-    // Define sort options
-    const sortOptions = {
-      newest: { createdAt: -1 },
-      oldest: { createdAt: 1 },
-      mostLiked: { likeCount: -1, createdAt: -1 }
-    };
-    
-        // Get top-level comments (no parent) using shared filter
-    const comments = await Comment.find(
-      getCommentFilter(contentId, contentType, { topLevelOnly: true })
-    )
-      .populate('userId', 'name profile.avatar uniqueId')
-      .sort(sortOptions[sort] || sortOptions.newest)
-      .limit(parseInt(limit))
-      .skip((parseInt(page) - 1) * parseInt(limit));
-    
-    // Extract user ID if authenticated
-    const userId = req.user?.userId;
-    
-    // Return comments as-is (NO LIKES, NO REPLIES - ULTRA SIMPLIFIED)
-    const simpleComments = comments.map(comment => comment.toObject());
-    
-    const totalComments = await Comment.countDocuments({ 
-      contentId, 
-      contentType,
-      parentCommentId: null, 
-      status: 'active' 
-    });
-    
-    res.json({
-      comments: simpleComments,
-      pagination: {
-        currentPage: parseInt(page),
-        totalPages: Math.ceil(totalComments / parseInt(limit)),
-        totalComments,
-        hasMore: parseInt(page) * parseInt(limit) < totalComments
-      }
-    });
-  } catch (error) {
-    console.error('Error fetching comments:', error);
-    res.status(500).json({ error: 'Failed to fetch comments' });
-  }
-});
-
-// Get comment count for any content type
-router.get('/:contentType/:contentId/count', async (req, res) => {
-  try {
-    const { contentType, contentId } = req.params;
-    
-    // Validate contentType
-    if (!['news', 'event', 'resource', 'social'].includes(contentType)) {
-      return res.status(400).json({ error: 'Invalid content type' });
-    }
-    
-    // DEBUG: For social posts, log what we're counting
-    if (contentType === 'social') {
-      const allComments = await Comment.find(getCommentFilter(contentId, contentType)).populate('userId', 'name');
-      console.log(`\n🔍 COMMENT COUNT DEBUG for ${contentType}:${contentId}`);
-      console.log(`📝 All comments found: ${allComments.length}`);
-      allComments.forEach((c, i) => {
-        console.log(`  ${i+1}. "${c.content}" by ${c.userId?.name || 'Unknown'} - Parent: ${c.parentCommentId || 'None'}`);
-      });
-    }
-    
-    // Count ONLY top-level comments (NO REPLIES)
-    const commentCount = await Comment.countDocuments(
-      getCommentFilter(contentId, contentType, { topLevelOnly: true })
-    );
-    
-    console.log(`📊 Count result for ${contentType}:${contentId} - Comments: ${commentCount}`);
-    
-    res.json({ 
-      count: commentCount,
-      topLevelCount: commentCount,
-      totalCount: commentCount  // All same - no replies
-    });
-  } catch (error) {
-    console.error('Error fetching comment count:', error);
-    res.status(500).json({ error: 'Failed to fetch comment count' });
-  }
-});
-
-// Create a new comment for any content type
-router.post('/:contentType/:contentId', authenticateToken, async (req, res) => {
-  try {
-    const { contentType, contentId } = req.params;
-    const { content } = req.body; // REMOVED parentComment - no replies allowed
-    const userId = req.user.userId;
-    
-    // Validate contentType
-    if (!['news', 'event', 'resource', 'social'].includes(contentType)) {
-      return res.status(400).json({ error: 'Invalid content type' });
-    }
-    
-    if (!content?.trim()) {
-      return res.status(400).json({ error: 'Content is required' });
-    }
-    
-    // Verify content exists based on type
-    let contentItem = null;
-    let ModelRef = null;
-    switch (contentType) {
-      case 'news':
-        ModelRef = News;
-        break;
-      case 'event':
-        ModelRef = Event;
-        break;
-      case 'resource':
-        ModelRef = Resource;
-        break;
-      case 'social':
-        ModelRef = SocialPost;
-        break;
-    }
-    
-    contentItem = await ModelRef.findById(contentId);
-    if (!contentItem) {
-      return res.status(404).json({ error: `${contentType} not found` });
-    }
-    
-    // Verify user exists
-    const user = await User.findById(userId);
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
-    
-    // Create comment
-    const comment = new Comment({
-      text: content,
-      contentId,
-      contentType,
-      userId: userId,
-      parentCommentId: null, // NO REPLIES - always top-level
-      // Set legacy articleId for backwards compatibility
-      articleId: contentType === 'news' ? contentId : undefined
-    });
-    
-    await comment.save();
-    
-    // Update user's comment count
-    await User.findByIdAndUpdate(userId, {
-      $inc: { 'socialStats.commentsPosted': 1 }
-    });
-    
-    // Update content item's comment count
-    const updateField = {};
-    updateField.comments = (contentItem.comments || 0) + 1;
-    await ModelRef.findByIdAndUpdate(contentId, { $inc: updateField });
-    
-    // Create notification for content author if it's not the same user
-    const authorField = contentItem.author || contentItem.organizer || contentItem.uploadedBy;
-    if (authorField && authorField.toString() !== userId) {
-      const notificationData = {
-        recipient: authorField,
-        type: 'comment_reply',
-        comment: comment._id,
-        actor: userId
-      };
-      
-      // Add content-specific fields based on contentType
-      switch (contentType) {
-        case 'news':
-          notificationData.article = contentId;
-          break;
-        case 'event':
-          notificationData.event = contentId;
-          break;
-        case 'resource':
-          notificationData.resource = contentId;
-          break;
-        case 'social':
-          notificationData.post = contentId;
-          break;
-      }
-      
-      await createUserNotification(notificationData);
-    }
-    
-    // NO REPLY NOTIFICATIONS - replies removed
-    
-    // Populate author info for response
-    await comment.populate('userId', 'name profile.avatar uniqueId');
-    
-    // Trigger engagement ranking update for news
-    if (contentType === 'news') {
-      NewsCurationService.updateEngagementRanking(false).catch(error => {
-        console.error('❌ Error updating engagement ranking:', error);
-      });
-    }
-    
-    res.status(201).json(comment);
-  } catch (error) {
-    console.error('Error creating comment:', error);
-    res.status(500).json({ error: 'Failed to create comment' });
-  }
-});
-
-// Delete a comment - only the author can delete their own comment
-router.delete('/:commentId', authenticateToken, async (req, res) => {
-  try {
-    const { commentId } = req.params;
-    const userId = req.user.userId;
-
-    console.log(`🗑️ DELETE COMMENT REQUEST: commentId=${commentId}, userId=${userId}`);
-
-    // Find the comment first to verify ownership
-    const comment = await Comment.findById(commentId);
-    if (!comment) {
-      console.log('❌ Comment not found');
-      return res.status(404).json({ error: 'Comment not found' });
-    }
-
-    // Check if the user is the author of the comment
-    if (comment.userId.toString() !== userId) {
-      console.log('❌ Unauthorized: User is not the comment author');
-      return res.status(403).json({ error: 'You can only delete your own comments' });
-    }
-
-    console.log('✅ User authorized to delete comment');
-
-    // Get content type and ID for updating comment count
-    const contentType = comment.contentType;
-    const contentId = comment.contentId;
-
-    // Delete the comment
-    await Comment.findByIdAndDelete(commentId);
-    console.log('✅ Comment deleted from database');
-
-    // Update the comment count on the parent content
-    const ModelRef = getModelReference(contentType);
-    if (ModelRef) {
-      await ModelRef.findByIdAndUpdate(contentId, { 
-        $inc: { comments: -1 } 
-      });
-      console.log(`✅ Decremented comment count for ${contentType}:${contentId}`);
-    }
-
-    // Update user's comment count
-    await User.findByIdAndUpdate(userId, {
-      $inc: { 'socialStats.commentsPosted': -1 }
-    });
-    console.log('✅ Decremented user comment count');
-
-    // TODO: Optionally delete related notifications
-    // await Notification.deleteMany({ comment: commentId });
-
-    res.status(200).json({ 
-      success: true, 
-      message: 'Comment deleted successfully',
-      deletedCommentId: commentId
-    });
-
-  } catch (error) {
-    console.error('❌ Error deleting comment:', error);
-    res.status(500).json({ error: 'Failed to delete comment' });
-  }
-});
-
+function onlyAuthor(req, res, next) {
+  if (String(req.parent.comment.userId) !== req.user.userId) return res.status(403).json({ error: '只能操作自己的评论。' });
+  next();
+}
+router.put('/:commentId', authenticate, byComment, onlyAuthor, run(async (req, res) => {
+  const text = textFor(req.body);
+  if (!text || text.length > 2000) return res.status(400).json({ error: '评论应为 1 至 2000 字。' });
+  const { comment } = req.parent;
+  comment.text = text;
+  comment.isEdited = true;
+  comment.editedAt = new Date();
+  await comment.save();
+  await comment.populate('userId', authorFields);
+  res.json(view(comment, req));
+}));
+router.delete('/:commentId', authenticate, byComment, onlyAuthor, run(async (req, res) => {
+  const { comment, id, Model } = req.parent;
+  const removed = await Comment.findOneAndDelete({ _id: comment._id, userId: req.user.userId, status: 'active' });
+  if (!removed) return res.status(404).json({ error: '评论不存在。' });
+  await Comment.deleteMany(thread(req.parent, comment._id));
+  await User.findByIdAndUpdate(req.user.userId, { $inc: { 'socialStats.commentsPosted': -1 } });
+  if (!comment.parentCommentId) await Model.updateOne({ _id: id, comments: { $gt: 0 } }, { $inc: { comments: -1 } });
+  res.json({ success: true, message: 'Comment deleted successfully', deletedCommentId: comment._id });
+}));
+router.put('/:commentId/view', authenticate, interactionLimit, byComment, run(async (req, res) => {
+  const row = await Comment.findOneAndUpdate({ _id: req.parent.comment._id, status: 'active' },
+    { $inc: { views: 1 } }, { new: true });
+  if (!row) return res.status(404).json({ error: '评论不存在。' });
+  res.json({ views: row.views });
+}));
 module.exports = router;

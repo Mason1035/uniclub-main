@@ -113,7 +113,9 @@ test('staff search includes content drafts without roster but preserves social p
   for (const role of roles) {
     setAccount(role);
     const ids = (await search('材料', { userId })).results.map(item => item.id).sort();
-    assert.deepEqual(ids, role === 'student' ? ['own', 'public'] : ['event-draft', 'news-draft', 'notice-draft', 'own', 'public', 'resource-pending']);
+    const drafts = role === 'student' ? [] : ['event-draft', 'news-draft', 'notice-draft', 'resource-pending'];
+    const visibleSocial = role === 'admin' ? ['club', 'own', 'public'] : [];
+    assert.deepEqual(ids, [...drafts, ...visibleSocial].sort());
     assert.equal(account.isAdmin, role === 'admin');
   }
   setAccount('student', true);

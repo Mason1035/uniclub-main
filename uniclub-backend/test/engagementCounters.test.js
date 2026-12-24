@@ -18,7 +18,14 @@ function stub(name, exports) {
   require.cache[id] = { id, filename: id, loaded: true, exports };
 }
 stub('../services/EngagementService', { getContentEngagementStats: async () => totals });
+const readable = item => ({ findById: () => ({ select() { return this; }, lean: async () => item }) });
+stub('../models/News', readable({ _id: contentId, status: 'approved' }));
+stub('../models/Resource', readable({ _id: contentId, status: 'approved' }));
+stub('../models/SocialPost', { findOne: () => ({ select() { return this; }, populate() { return this; }, lean: async () => ({ _id: contentId }) }) });
+stub('../models/Follow', { distinct: async () => [] });
+stub('../services/ActivityService', { activityService: { readableEvent: async () => ({ _id: contentId, status: 'published' }) } });
 stub('../models/Comment', {
+  findById: async () => ({ contentId, contentType: 'news', status: 'active' }),
   countDocuments(filter) {
     filters.push(filter);
     return failComments ? Promise.reject(new Error('comment store offline')) : Promise.resolve(rows.filter(row =>
@@ -26,6 +33,10 @@ stub('../models/Comment', {
   },
 });
 const app = express();
+app.use((req, _res, next) => {
+  if (req.headers['x-test-viewer']) { req.user = { userId: contentId }; req.membershipChecked = true; }
+  next();
+});
 app.use('/api/engagement', require('../routes/engagementRouter'));
 before(async () => {
   server = await new Promise(resolve => { const running = app.listen(0, '127.0.0.1', () => resolve(running)); });
@@ -34,7 +45,9 @@ before(async () => {
 after(async () => { await new Promise(resolve => server.close(resolve)); });
 beforeEach(() => { filters = []; failComments = false; });
 async function get(type, id = contentId) {
-  const response = await fetch(`${origin}/api/engagement/stats/${type}/${id}`);
+  const response = await fetch(`${origin}/api/engagement/stats/${type}/${id}`, {
+    headers: ['Event', 'SocialPost'].includes(type) ? { 'X-Test-Viewer': 'member' } : {},
+  });
   return { status: response.status, data: await response.json() };
 }
 test('stats reuse the active top-level comment filter without exposing comments or authors', async () => {
@@ -66,4 +79,12 @@ test('invalid IDs are rejected before any count query', async () => {
 test('the authenticated user engagement endpoint still rejects anonymous requests', async () => {
   const response = await fetch(`${origin}/api/engagement/user/News/${contentId}`);
   assert.equal(response.status, 401);
+});
+
+test('anonymous stats for member-only parents cannot query comment counts', async () => {
+  for (const type of ['Event', 'SocialPost']) {
+    const response = await fetch(`${origin}/api/engagement/stats/${type}/${contentId}`);
+    assert.equal(response.status, 401);
+  }
+  assert.equal(filters.length, 0);
 });

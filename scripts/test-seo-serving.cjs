@@ -174,9 +174,9 @@ test('actual Nginx responses: public HTML, member shells, denied API, 404 and ca
     assert.equal(social.status, 401);
     assert.equal(social.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
     const media = await get('/uploads/example.png');
-    assert.equal(media.status, 200);
+    assert.equal(media.status, 404);
     assert.equal(media.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
-    assert.equal(media.headers.get('cache-control'), null, 'Media cache policy must remain unchanged');
+    assert.equal(media.headers.get('cache-control'), 'private, no-store');
     const alias = await get('/privacy/?utm_source=test');
     assert.equal(alias.status, 308);
     assert.ok(alias.headers.get('location').endsWith('/privacy?utm_source=test'));

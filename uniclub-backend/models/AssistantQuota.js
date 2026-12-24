@@ -1,6 +1,7 @@
 const mongoose = require('mongoose');
 const entry = new mongoose.Schema({
   callId: {type:String,required:true}, at: {type:Date,required:true},
+  workspace: {type:Boolean,default:false},
   reservedTokens: {type:Number,required:true,min:0}, usedTokens: {type:Number,default:null,min:0},
 }, {_id:false});
 // One revisioned account document is the atomic budget boundary across processes.

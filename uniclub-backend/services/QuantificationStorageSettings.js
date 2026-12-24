@@ -28,6 +28,12 @@ class QuantificationStorageSettings {
   constructor({ filename = process.env.QUANTIFICATION_STORAGE_CONFIG_PATH || path.join(__dirname, '..', '.quantification-storage.json'), env = process.env } = {}) {
     this.filename = filename;
     this.base = Object.fromEntries(Object.entries(env).filter(([key]) => !/^scf(?:_?(?:auth|shared))?_?token$/i.test(key)));
+    // Only operations can approve destinations for the service secret. An
+    // editable SCF URL is not a trust anchor, even on a valid Tencent domain.
+    for (const key of ['SCF_TOKEN_ENDPOINT', 'SCF_FUNCTION_URL']) {
+      const pin = 'CLASSHUB_TRUSTED_' + key;
+      this.base[pin] = functionEndpoint(env[pin] || env[key]) || '';
+    }
     this.active = 0;
     this.saving = false;
   }
@@ -80,6 +86,10 @@ class QuantificationStorageSettings {
     const tokenEndpoint = functionEndpoint(text(body.tokenEndpoint));
     const functionUrl = functionEndpoint(text(body.functionUrl));
     if (!tokenEndpoint || !functionUrl) fail(400, '请填写腾讯云 SCF 的 HTTPS 函数根地址，不要附加 /list、/download 或查询参数。');
+    if (tokenEndpoint !== this.base.CLASSHUB_TRUSTED_SCF_TOKEN_ENDPOINT ||
+        functionUrl !== this.base.CLASSHUB_TRUSTED_SCF_FUNCTION_URL) {
+      fail(400, '云函数地址未列入服务器可信地址，请联系服务器管理员。', 'SCF_UNTRUSTED');
+    }
     return { OBJECT_STORAGE_PROVIDER: 'scf', COS_BUCKET: bucket, COS_REGION: region, COS_ENDPOINT: endpoint, COS_UPLOAD_DIRECTORY: directoryPrefix, SCF_TOKEN_ENDPOINT: tokenEndpoint, SCF_FUNCTION_URL: functionUrl };
   }
   async save(body, actor, hasRecords) {
