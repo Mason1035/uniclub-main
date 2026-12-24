@@ -40,6 +40,7 @@ const commentSchema = new mongoose.Schema({
   },
   
   // Engagement
+  views: { type: Number, default: 0 },
   likeCount: { type: Number, default: 0 },
   
   // Legacy likes array - keep for backwards compatibility

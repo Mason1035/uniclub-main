@@ -127,14 +127,8 @@ function rankDocuments(documents, value, limit = MAX_RESULTS) {
   return { results, count: results.length, total: ranked.length };
 }
 
-function socialVisibility(userId, enrolled, followingIds) {
-  return { status: 'active', $or: [
-    { author: userId },
-    { visibility: 'public' },
-    ...(enrolled ? [{ visibility: 'club-members' }] : []),
-    { visibility: 'friends', author: { $in: followingIds } },
-  ] };
-}
+const { socialVisibility } = require('../utils/socialAccess');
+const { normalizeRole } = require('../utils/roles');
 
 function createSearchService(models) {
   return async (value, { userId, limit, now = new Date() } = {}) => {
@@ -149,10 +143,10 @@ function createSearchService(models) {
     const newsFilter = staff ? {} : await visibilityFilter(now, models.AiSettings || null);
     // Content managers can find drafts without membership. Member-only access
     // still follows the live roster, and social privacy is evaluated separately.
-    const activityMember = staff || (models.Roster
-      ? account.isEnrolled === true && !!await models.Roster.exists({ uniqueId: account.uniqueId })
+    const socialMember = normalizeRole(account) === 'admin' || (models.Roster
+      ? account.isEnrolled === true && !!account.uniqueId && !!await models.Roster.exists({ uniqueId: account.uniqueId })
       : account.isEnrolled === true); // Legacy dependency-injected search fixtures.
-    const eventFilter = staff ? { deletedAt: null } : activityMember ? activityFilter(now) : { _id: { $in: [] } };
+    const eventFilter = staff ? { deletedAt: null } : socialMember ? activityFilter(now) : { _id: { $in: [] } };
     const sources = [
       ['announcement', models.Announcement, staff ? {} : { isPublished: true, publishedAt: { $lte: now },
         $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] }, 'title body publishedAt createdAt'],
@@ -161,7 +155,7 @@ function createSearchService(models) {
       ['event', models.Event, eventFilter, 'title description category tags location.address location.room eventType createdAt'],
       ['pastEvent', models.PastEvent, {}, 'title subtitle body category tags date createdAt'],
       ['resource', models.Resource, staff ? {} : { status: 'approved' }, 'title description file.originalName category tags type createdAt'],
-      ['social', models.SocialPost, socialVisibility(userId, account.isEnrolled, follows.map(item => item.followingId)),
+      ['social', models.SocialPost, socialVisibility(userId, socialMember, follows.map(item => item.followingId)),
         'content projectData.title projectData.description projectData.technologies poll.question hashtags createdAt'],
     ];
     // Class-sized collections: project only readable text, then normalize/score

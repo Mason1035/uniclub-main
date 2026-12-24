@@ -23,6 +23,7 @@ static_dir = data / 'static'
 static_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
 os.environ.update({
     'CLASSHUB_MODE': 'true', 'LLM_GATEWAY_SECRET': secret,
+    'CLASSHUB_QUOTA_URL': settings.get('LLM_QUOTA_URL') or f"http://127.0.0.1:{settings.get('PORT', '5050')}/api/llm/quota",
     'WEBUI_SECRET_KEY': settings.get('LLM_SESSION_SECRET') or secret,
     'DATA_DIR': str(data), 'STATIC_DIR': str(static_dir), 'FRONTEND_BUILD_DIR': str(ROOT / 'build'),
     'ENV': 'prod', 'USE_SLIM_DOCKER': 'true', 'OFFLINE_MODE': 'true',

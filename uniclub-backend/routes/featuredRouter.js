@@ -12,13 +12,13 @@ async function findFeaturedNews() {
   if (state.activeBatchId) {
     const daily = await News.findOne({ status: 'approved', publishedAt: { $lte: new Date() },
       origin: 'ai_daily', generationBatchId: state.activeBatchId,
-    }).populate('author', 'name uniqueId').sort({ publishedAt: -1, automationIndex: 1 });
+    }).populate('author', 'name displayName').sort({ publishedAt: -1, automationIndex: 1 });
     if (daily) return daily;
   }
   const filter = publicNewsFilter(state.activeBatchId);
-  return await News.findOne({ ...filter, isFeatured: true }).populate('author', 'name uniqueId').sort({ publishedAt: -1 }) ||
-    await News.findOne({ ...filter, isTrending: true }).populate('author', 'name uniqueId').sort({ publishedAt: -1 }) ||
-    await News.findOne(filter).populate('author', 'name uniqueId').sort({ publishedAt: -1 });
+  return await News.findOne({ ...filter, isFeatured: true }).populate('author', 'name displayName').sort({ publishedAt: -1 }) ||
+    await News.findOne({ ...filter, isTrending: true }).populate('author', 'name displayName').sort({ publishedAt: -1 }) ||
+    await News.findOne(filter).populate('author', 'name displayName').sort({ publishedAt: -1 });
 }
 
 // GET /api/featured/news - Get single featured news article
@@ -143,20 +143,20 @@ router.get('/resource', async (req, res) => {
       isFeatured: true,
       isApproved: true
     })
-    .populate('uploadedBy', 'name uniqueId')
+    .populate('uploadedBy', 'name displayName')
     .sort({ dateAdded: -1 });
     
     // If no featured resource, get the most downloaded resource
     if (!featuredResource) {
       featuredResource = await Resource.findOne({ isApproved: true })
-        .populate('uploadedBy', 'name uniqueId')
+        .populate('uploadedBy', 'name displayName')
         .sort({ downloadCount: -1, dateAdded: -1 });
     }
     
     // Final fallback: most recent approved resource
     if (!featuredResource) {
       featuredResource = await Resource.findOne({ isApproved: true })
-        .populate('uploadedBy', 'name uniqueId')
+        .populate('uploadedBy', 'name displayName')
         .sort({ dateAdded: -1 });
     }
     
@@ -254,18 +254,18 @@ router.get('/all', activityReader, async (req, res) => {
           isFeatured: true,
           isApproved: true
         })
-        .populate('uploadedBy', 'name uniqueId')
+        .populate('uploadedBy', 'name displayName')
         .sort({ dateAdded: -1 });
         
         if (!resource) {
           resource = await Resource.findOne({ isApproved: true })
-            .populate('uploadedBy', 'name uniqueId')
+            .populate('uploadedBy', 'name displayName')
             .sort({ downloadCount: -1, dateAdded: -1 });
         }
         
         if (!resource) {
           resource = await Resource.findOne({ isApproved: true })
-            .populate('uploadedBy', 'name uniqueId')
+            .populate('uploadedBy', 'name displayName')
             .sort({ dateAdded: -1 });
         }
         

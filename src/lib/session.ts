@@ -13,6 +13,28 @@ export const clearSession = (): void => {
   window.dispatchEvent(new Event('auth:changed'));
 };
 
+// Explicit logout is different from clearing stale state or switching accounts.
+// Keep the marker until the server acknowledges revocation, so failure is retryable.
+export async function logoutSession(): Promise<boolean> {
+  const token = readToken();
+  if (token) {
+    try {
+      const response = await fetch('/api/auth/logout', {
+        method: 'POST', credentials: 'same-origin', keepalive: true,
+        headers: { Authorization: `Bearer ${token}` },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!response.ok && response.status !== 401) throw new Error();
+    } catch {
+      window.alert('未能确认退出登录，请检查网络后重新退出。');
+      return false;
+    }
+  }
+  if (token !== readToken()) return false;
+  clearSession();
+  return true;
+}
+
 export const authHeaders = (): Record<string, string> => {
   const token = readToken();
   return token ? { Authorization: `Bearer ${token}` } : {};

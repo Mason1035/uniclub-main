@@ -93,7 +93,14 @@ const passwordChangeLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 5,
 const avatarUploadLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 5,
   keyGenerator: req => req.user.userId, message: { error: '头像修改较频繁，请稍后再试。' } });
 
+const engagementWriteLimit = rateLimit({
+  windowMs: 60000, max: 120, keyGenerator: req => String(req.user.userId),
+  standardHeaders: true, legacyHeaders: false,
+  message: { error: '操作太频繁，请稍后重试。' },
+});
+
 module.exports = {
+  engagementWriteLimit,
   passwordChangeLimit,
   avatarUploadLimit,
   generalLimit,

@@ -26,7 +26,12 @@ const Service = require('../services/QuantificationService');
 const { createRouters } = require('../routes/quantificationRouter');
 const cloudCalls = [];
 let root, settings, server, origin, cloudServer, cloudOrigin;
-const baseEnv = { COS_BUCKET: 'isolated-classhub-1234567890', COS_REGION: 'ap-guangzhou' };
+const secret = randomBytes(32).toString('hex');
+const headers = { 'X-ClassHub-Service-Auth': secret };
+const baseEnv = { CLASSHUB_SCF_AUTH_SECRET: secret, CLASSHUB_SCF_ALLOW_SECURED_V2: 'true',
+  CLASSHUB_TRUSTED_SCF_TOKEN_ENDPOINT: 'https://isolated-token.ap-guangzhou.tencentscf.com',
+  CLASSHUB_TRUSTED_SCF_FUNCTION_URL: 'https://isolated-download.ap-guangzhou.tencentscf.com',
+  COS_BUCKET: 'isolated-classhub-1234567890', COS_REGION: 'ap-guangzhou' };
 const metadata = { originalFilename: '隔离测试.zip', fileSize: 22, mimeType: 'application/zip' };
 const input = () => ({ revision: settings.view().revision, bucket: baseEnv.COS_BUCKET, region: baseEnv.COS_REGION, endpoint: `https://${baseEnv.COS_BUCKET}.cos.${baseEnv.COS_REGION}.myqcloud.com`, directoryPrefix: 'quantification/', tokenEndpoint: 'https://isolated-token.ap-guangzhou.tencentscf.com', functionUrl: 'https://isolated-download.ap-guangzhou.tencentscf.com' });
 class FakeCos extends COS {
@@ -54,17 +59,17 @@ const http = { async get(url, options) {
     return { status: 206, data, headers: { 'content-range': `bytes ${start}-${end}/${object.fileSize}`, 'content-type': object.mimeType, etag: object.etag, 'x-cos-meta-classhub-upload': object.uploadId || '' } };
   }
   cloudCalls.push({ url, options });
-  assert.equal(options.headers, undefined); assert.equal(options.auth, undefined); assert.equal(options.data, undefined); assert.equal(options.maxRedirects, 0);
+  assert.deepEqual(options.headers, headers); assert.equal(options.auth, undefined); assert.equal(options.data, undefined); assert.equal(options.maxRedirects, 0);
   const p = options.params;
   assert.deepEqual(Object.keys(p).sort(), (url.endsWith('/download') ? ['bucket', 'region', 'prefix', 'key', 'filename'] : url.endsWith('/list') ? ['bucket', 'region', 'prefix', 'limit', ...(p.marker ? ['marker'] : [])] : ['bucket', 'region', 'prefix']).sort());
   if (url.endsWith('/download')) {
     if (!objects.objects.has(p.key)) throw { response: { status: 404 } };
     const cos = new FakeCos({ SecretId: 'test-read-id', SecretKey: 'test-read-key', SecurityToken: 'test-session-token', Protocol: 'https:' });
     const data = await new Promise((resolve, reject) => cos.getObjectUrl({ Bucket: p.bucket, Region: p.region, Key: p.key, Sign: true, Expires: 300 }, (e, d) => e ? reject(e) : resolve(d)));
-    return { data: { success: true, url: data.Url } };
+    return { data: { success: true, secured: true, integrationVersion: 2, business: 'quantification', url: data.Url } };
   }
-  if (url.endsWith('/list')) return { data: { success: true, prefix: p.prefix, files: [...objects.objects].filter(([key]) => key.startsWith(p.prefix)).map(([key, object]) => ({ key, name: key.slice(p.prefix.length), size: object.fileSize, lastModified: new Date().toISOString() })) } };
-  return { data: { success: true, bucket: p.bucket, region: p.region, credentials: { TmpSecretId: 'test-temp-id', TmpSecretKey: 'test-temp-key', Token: 'test-session-token' } } };
+  if (url.endsWith('/list')) return { data: { success: true, secured: true, integrationVersion: 2, business: 'quantification', prefix: p.prefix, files: [...objects.objects].filter(([key]) => key.startsWith(p.prefix)).map(([key, object]) => ({ key, name: key.slice(p.prefix.length), size: object.fileSize, lastModified: new Date().toISOString() })) } };
+  return { data: { success: true, secured: true, integrationVersion: 2, business: 'quantification', bucket: p.bucket, region: p.region, credentials: { TmpSecretId: 'test-temp-id', TmpSecretKey: 'test-temp-key', Token: 'test-session-token' } } };
 }, async put(url, stream, options) {
   const key = decodeURIComponent(new URL(url).pathname.slice(1));
   assert.equal(options.headers['x-cos-forbid-overwrite'], 'true');
@@ -82,7 +87,7 @@ before(async () => {
   routers = createRouters(service);
   const app = express(); app.use(express.json()); app.use('/api/quantification', routers.router); app.use('/api/admin/quantification', routers.adminRouter);
   server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve)); origin = `http://127.0.0.1:${server.address().port}`;
-  cloudServer = createApp({ env: { TENCENTCLOUD_SECRETID: 'test-id', TENCENTCLOUD_SECRETKEY: 'test-key', TENCENTCLOUD_SESSIONTOKEN: 'test-session' }, Cos: FakeCos }).listen(0, '127.0.0.1');
+  cloudServer = createApp({ env: { ...baseEnv, COS_QUANTIFICATION_PREFIXES: 'quantification/,materials/2026/', TENCENTCLOUD_SECRETID: 'test-id', TENCENTCLOUD_SECRETKEY: 'test-key', TENCENTCLOUD_SESSIONTOKEN: 'test-session' }, Cos: FakeCos }).listen(0, '127.0.0.1');
   await new Promise(resolve => cloudServer.once('listening', resolve)); cloudOrigin = `http://127.0.0.1:${cloudServer.address().port}`;
 });
 after(async () => { await Promise.all([new Promise(resolve => server.close(resolve)), new Promise(resolve => cloudServer.close(resolve))]); await fs.rm(root, { recursive: true, force: true }); });
@@ -108,7 +113,8 @@ test('six-field configuration survives restart and creates a private 0600 file',
   assert.deepEqual(Object.keys(r.body).sort(), ['revision', 'mode', 'bucket', 'region', 'endpoint', 'directoryPrefix', 'tokenEndpoint', 'functionUrl', 'updatedAt'].sort());
   assert.equal((await fs.stat(settings.filename)).mode & 0o777, 0o600);
   const fresh = new Settings({ filename: settings.filename, env: {} });
-  assert.equal(fresh.view().bucket, baseEnv.COS_BUCKET); assert.equal(storageFactory(fresh.environment()).describe().configured, true);
+  assert.equal(fresh.view().bucket, baseEnv.COS_BUCKET); assert.equal(storageFactory(fresh.environment()).describe().configured, false, 'missing server auth fails closed');
+  assert.equal(storageFactory(new Settings({ filename: settings.filename, env: baseEnv }).environment()).describe().configured, true);
   assert.deepEqual(Object.keys(fresh.read().values).sort(), ['OBJECT_STORAGE_PROVIDER', 'COS_BUCKET', 'COS_REGION', 'COS_ENDPOINT', 'COS_UPLOAD_DIRECTORY', 'SCF_TOKEN_ENDPOINT', 'SCF_FUNCTION_URL'].sort());
 });
 test('retired cloud access fields in saved data, env and older clients are ignored without a migration', async () => {
@@ -131,7 +137,7 @@ test('retired cloud access fields in saved data, env and older clients are ignor
 test('reject stale writes, arbitrary env changes, unsafe prefixes and SSRF URLs', async () => {
   const stale = input(); await save();
   await assert.rejects(() => save(stale), error => error.code === 'CONFIG_CONFLICT');
-  for (const extra of [{ JWT_SECRET: 'bad' }, { directoryPrefix: '../outside/' }, { directoryPrefix: 'a//b' }, { tokenEndpoint: 'http://127.0.0.1:5050/' }, { tokenEndpoint: 'https://a.ap-guangzhou.tencentscf.com@127.0.0.1/' }, { functionUrl: 'https://a.ap-guangzhou.tencentscf.com/download' }, { endpoint: 'https://attacker.example' }]) {
+  for (const extra of [{ JWT_SECRET: 'bad' }, { directoryPrefix: '../outside/' }, { directoryPrefix: 'a//b' }, { tokenEndpoint: 'http://127.0.0.1:5050/' }, { tokenEndpoint: 'https://a.ap-guangzhou.tencentscf.com@127.0.0.1/' }, { functionUrl: 'https://a.ap-guangzhou.tencentscf.com/download' }, { functionUrl: 'https://unknown.ap-guangzhou.tencentscf.com' }, { tokenEndpoint: 'https://unknown.ap-guangzhou.tencentscf.com' }, { endpoint: 'https://attacker.example' }]) {
     await assert.rejects(() => save({ ...input(), ...extra }), error => error.status === 400);
   }
   assert.equal(settings.environment().COS_BUCKET, baseEnv.COS_BUCKET);
@@ -176,7 +182,7 @@ test('SCF credentials never reach students; signed PUT uses an exact key, header
   assert.equal(decodeURIComponent(url.pathname), `/${init.body.target.key}`);
   assert.match(url.searchParams.get('q-header-list'), /content-type;host;x-cos-acl/);
   const [start, end] = url.searchParams.get('q-sign-time').split(';').map(Number); assert.equal(end - start, 300);
-  const expected = COS.getAuthorization({ SecretId: 'test-temp-id', SecretKey: 'test-temp-key', Method: 'PUT', Key: init.body.target.key, Headers: { ...auth.body.headers, host: url.hostname }, KeyTime: `${start};${end}` });
+  const expected = COS.getAuthorization({ SecretId: 'test-temp-id', SecretKey: 'test-temp-key', Method: 'PUT', Key: init.body.target.key, Headers: { ...auth.body.headers, 'Content-Length': String(metadata.fileSize), host: url.hostname }, KeyTime: `${start};${end}` });
   assert.equal(url.searchParams.get('q-signature'), new URLSearchParams(expected).get('q-signature'));
   assert.equal(auth.body.headers['x-cos-acl'], 'private');
   assert.equal(auth.body.headers['x-cos-forbid-overwrite'], 'true');
@@ -212,7 +218,7 @@ test('incomplete cloud credentials and poisoned download URLs are rejected', asy
   const adapter = storageFactory(settings.environment());
   assert.throws(() => adapter.validateUrl('https://attacker.example/secret?q-signature=bad', `quantification/${ids.collection}/${ids.member}/submitted/${ids.other}.zip`), error => error.code === 'SCF_CONTRACT');
 });
-test('public Function URL requests need no access token or response version for upload, list and download', async () => {
+test('pinned server authentication required for every upload, list and download call', async () => {
   await save(); const adapter = storageFactory(settings.environment());
   assert.equal(adapter.describe().configured, true);
   const key = `quantification/${ids.collection}/${ids.member}/submitted/${ids.other}.zip`; objects.put(key);
@@ -220,25 +226,32 @@ test('public Function URL requests need no access token or response version for 
   const url = new URL(await adapter.downloadUrl(key, metadata.originalFilename));
   assert.equal(url.searchParams.get('x-cos-security-token'), 'test-session-token');
   assert.deepEqual(cloudCalls.map(call => call.url), [input().tokenEndpoint, `${input().functionUrl}/list`, `${input().functionUrl}/download`]);
-  for (const { options } of cloudCalls) assert.equal(options.headers, undefined);
+  for (const { options } of cloudCalls) assert.deepEqual(options.headers, headers);
 });
 test('cloud errors mask credentials, response bodies and transport errors', async () => {
   await save(); const privateMessage = 'private-cloud-error-details';
   const adapter = new ScfAdapter(settings.environment(), { http: { get: async () => { throw { response: { status: 403, data: { privateMessage } }, message: privateMessage }; } } });
   await assert.rejects(() => adapter.credentials(`quantification/${ids.collection}/${ids.member}/staging/${ids.other}.zip`), error => error.code === 'SCF_UNAVAILABLE' && !error.message.includes(privateMessage));
 });
-test('download cloud function accepts public requests and rejects traversal and outside-prefix keys', async () => {
+test('download cloud function refuses anonymous requests, traversal and outside-prefix keys', async () => {
   const params = new URLSearchParams({ bucket: baseEnv.COS_BUCKET, region: baseEnv.COS_REGION, prefix: 'quantification/' });
-  const response = await fetch(`${cloudOrigin}/list?${params}`);
+  for (const route of ['/', '/list', '/download']) {
+    for (const supplied of ['', 'wrong']) {
+      const result = await fetch(cloudOrigin + route + '?' + params, { headers: { 'X-ClassHub-Service-Auth': supplied } });
+      assert.equal(result.status, 403);
+      assert.deepEqual(await result.json(), { success: false, message: 'Forbidden' });
+    }
+  }
+  const response = await fetch(`${cloudOrigin}/list?${params}`, { headers });
   assert.equal(response.status, 200); assert.equal((await response.json()).success, true);
   for (const key of ['../secret.zip', 'elsewhere/test.zip', 'quantification/a/../secret.zip']) {
-    const r = await fetch(`${cloudOrigin}/download?${params}&key=${encodeURIComponent(key)}`); assert.equal(r.status, 400);
+    const r = await fetch(`${cloudOrigin}/download?${params}&key=${encodeURIComponent(key)}`, { headers }); assert.equal(r.status, 400);
   }
 });
 test('download cloud function honors the configured bucket, directory and original filename', async () => {
   const key = `materials/2026/${ids.collection}/${ids.member}/submitted/${ids.other}.zip`; objects.put(key);
   const params = new URLSearchParams({ bucket: baseEnv.COS_BUCKET, region: baseEnv.COS_REGION, prefix: 'materials/2026/', key, filename: '原始文件名.zip' });
-  const response = await fetch(`${cloudOrigin}/download?${params}`); const body = await response.json(); assert.equal(response.status, 200);
+  const response = await fetch(`${cloudOrigin}/download?${params}`, { headers }); const body = await response.json(); assert.equal(response.status, 200);
   const url = new URL(body.url); assert.equal(url.hostname, `${baseEnv.COS_BUCKET}.cos.${baseEnv.COS_REGION}.myqcloud.com`); assert.equal(decodeURIComponent(url.pathname), `/${key}`);
   assert.match(url.searchParams.get('response-content-disposition'), /filename\*=UTF-8''/);
   assert.equal(url.searchParams.get('x-cos-security-token'), 'test-session');
@@ -291,13 +304,13 @@ test('42 existing files refresh and download with no roster or website submissio
 test('cloud list consumes all pages, deduplicates keys and rejects a looping marker', async () => {
   await save(); let calls = 0;
   const adapter = new ScfAdapter(settings.environment(), { http: { get: async (url, options) => {
-    calls++; assert.equal(options.headers, undefined);
+    calls++; assert.deepEqual(options.headers, headers);
     const files = [{ key: 'quantification/分页材料.zip', size: 22 }];
-    if (options.params.marker) return { data: { success: true, prefix: 'quantification/', files: [...files, { key: 'quantification/第二页.zip', size: 22 }] } };
-    return { data: { success: true, prefix: 'quantification/', files, nextMarker: 'quantification/分页材料.zip' } };
+    if (options.params.marker) return { data: { success: true, secured: true, integrationVersion: 2, business: 'quantification', prefix: 'quantification/', files: [...files, { key: 'quantification/第二页.zip', size: 22 }] } };
+    return { data: { success: true, secured: true, integrationVersion: 2, business: 'quantification', prefix: 'quantification/', files, nextMarker: 'quantification/分页材料.zip' } };
   } } });
   assert.equal((await adapter.listFiles()).length, 2); assert.equal(calls, 2);
-  adapter.http.get = async () => ({ data: { success: true, prefix: 'quantification/', files: [], nextMarker: 'quantification/same.zip' } });
+  adapter.http.get = async () => ({ data: { success: true, secured: true, integrationVersion: 2, business: 'quantification', prefix: 'quantification/', files: [], nextMarker: 'quantification/same.zip' } });
   await assert.rejects(() => adapter.listFiles(), error => error.code === 'SCF_CONTRACT');
 });
 test('signed COS range reads bind the source ETag and reject unbounded or changed responses', async () => {
@@ -313,4 +326,46 @@ test('SCF multipart completion uses only upload operations and preserves the upl
   const multipart = objects.multipart.get(session.target.multipartId); multipart.parts.set(1, Buffer.alloc(PART_BYTES)); multipart.parts.set(2, Buffer.alloc(22));
   const adapter = storageFactory(settings.environment()); await adapter.completeMultipart(session.target.key, session.target.multipartId, PART_BYTES + 22, PART_BYTES);
   assert.equal(objects.objects.get(session.target.key).fileSize, PART_BYTES + 22); assert.equal(objects.objects.get(session.target.key).uploadId, session.upload.id);
+});
+
+test('unsecured cloud responses, missing trust pins and unapproved version downgrades are rejected before signing', async () => {
+  await save();
+  let calls = 0;
+  const config = settings.environment();
+  const fake = { get: async () => { calls++; return { data: { success: true, secured: true, integrationVersion: 2 } }; } };
+  for (const override of [{ CLASSHUB_SCF_AUTH_SECRET: 'short' }, { CLASSHUB_TRUSTED_SCF_FUNCTION_URL: '' },
+    { SCF_TOKEN_ENDPOINT: 'https://elsewhere.ap-guangzhou.tencentscf.com' }]) {
+    const store = new ScfAdapter({ ...config, ...override }, { http: fake });
+    await assert.rejects(store.testConnection(), { code: 'STORAGE_UNCONFIGURED' });
+  }
+  assert.equal(calls, 0);
+  const strict = new ScfAdapter({ ...config, CLASSHUB_SCF_ALLOW_SECURED_V2: 'false' }, { http: fake });
+  await assert.rejects(strict.testConnection(), { code: 'SCF_CONTRACT' });
+  await assert.rejects(strict.request('https://unknown.ap-guangzhou.tencentscf.com', {}), { code: 'SCF_UNTRUSTED' });
+  assert.equal(calls, 1);
+});
+
+test('SCF v3 requests a scoped signed PUT with server-derived size and keeps role secrets inside the function', async () => {
+  await save();
+  const env = settings.environment();
+  const info = { integrationVersion: 3, secured: true, business: 'quantification', success: true,
+    bucket: env.COS_BUCKET, region: env.COS_REGION };
+  const key = 'quantification/材料.zip';
+  const adapter = new ScfAdapter({ ...env, CLASSHUB_SCF_ALLOW_SECURED_V2: 'false' }, { http: {
+    get: async () => ({ data: info }),
+    post: async (url, request, opt) => {
+      assert.equal(url, env.SCF_TOKEN_ENDPOINT);
+      assert.deepEqual(opt.headers, headers);
+      assert.equal(opt.maxRedirects, 0);
+      assert.equal(request.operation, 'put');
+      assert.equal(request.key, key);
+      assert.equal(request.uploadId, ids.member);
+      assert.equal(request.size, 22);
+      return { data: { ...info, result: { Url: env.COS_ENDPOINT + '/' + key + '?q-signature=fixture' } } };
+    },
+  } });
+  const put = await adapter.authorizeUpload(key, '', null, ids.member, 22);
+  assert.equal(decodeURIComponent(new URL(put.url).pathname), '/' + key);
+  assert.equal(JSON.stringify(put).includes(secret), false);
+  assert.equal(adapter.client, null);
 });

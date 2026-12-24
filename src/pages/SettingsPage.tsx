@@ -101,7 +101,7 @@ function AccountSettings({ store }: { store: ClassHubPetConfigStore }) {
     </Section>
     <Section id="appearance-settings" number="04" title="外观"><div className="account-notification-row"><div><label htmlFor="settings-dark-mode">{mindmarket ? '深色模式' : '深色星空'}</label><p>{mindmarket ? '使用深炭色背景与绿色强调色。' : '在所有页面使用深色星空与液态玻璃。'}</p></div><Switch id="settings-dark-mode" aria-label={mindmarket ? '深色模式' : '深色星空'} checked={isDarkMode} onCheckedChange={value => { if (value !== isDarkMode) toggleDarkMode(); }}/></div></Section>
     <PetSettings sectionNumber="05"/>
-    <Section id="account-actions" number="06" title="账户操作"><p className="text-sm text-muted-foreground mb-4">退出此浏览器的当前账号，个人资料和偏好将保留。</p><button type="button" className="ed-button secondary" onClick={logout}>退出当前账号</button><div className="mt-4"><Link to="/saved-posts" className="text-link inline-flex min-h-11 items-center">我的收藏 →</Link></div></Section>
+    <Section id="account-actions" number="06" title="账户操作"><p className="text-sm text-muted-foreground mb-4">退出后，此账号在所有设备上的登录会话都会失效。个人资料和偏好会保留。</p><button type="button" className="ed-button secondary" onClick={logout}>退出当前账号</button><div className="mt-4"><Link to="/saved-posts" className="text-link inline-flex min-h-11 items-center">我的收藏 →</Link></div></Section>
     <AvatarManagementModal isOpen={avatarOpen} onClose={() => setAvatarOpen(false)} onSaved={profile => { store.setProfile(profile); setProfileMessage('头像已更新。'); }}/>
     <ChangePasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} store={store}/>
   </>;

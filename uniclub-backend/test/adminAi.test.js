@@ -40,6 +40,9 @@ for (const [name, Real] of Object.entries(realModels)) {
   class MemoryModel {
     constructor(data) { this.doc = new Real(data); Object.assign(this, this.doc.toObject()); }
     static async create(data) { const doc = new this(data); await doc.save(); return doc; }
+    static findById(id) {
+      return query(creates.find(row => row.model === name && String(row.data._id) === String(id))?.data || null);
+    }
     async save() { const error = this.doc.validateSync(); if (error) throw error; creates.push({ model: name, data: this.doc.toObject() }); }
     async populate() { return this; }
     toJSON() { const data = { ...this }; delete data.doc; return data; }
@@ -209,14 +212,15 @@ test('input/context boundaries and provider errors are distinct and safe', async
 });
 test('existing create APIs publish the expected records and enforce member restrictions', async () => {
   const payloads=[
-    ['/api/events',{...valid('activity'),status:'published'},'Event','status','published'],
+    ['/api/events',{...valid('activity'),status:'published',eventType:'GROUP_DISCUSSION',
+      startDate:new Date(Date.now()+86400000).toISOString(),endDate:new Date(Date.now()+93600000).toISOString()},'Event','status','published'],
     ['/api/admin/announcements',{...valid('announcement'),isPublished:true},'Announcement','isPublished',true],
     ['/api/news',{...valid('news'),status:'approved'},'News','status','approved'],
     ['/api/resources',{...valid('resource'),status:'approved'},'Resource','status','approved'],
   ];
   for (const [path,body,name,field,value] of payloads) {
     assert.equal((await call(path,'POST',body,member)).status,403);
-    const response=await call(path,'POST',body);assert.equal(response.status,201);
+    const response=await call(path,'POST',body);assert.equal(response.status,201,path+' '+(response.data.error || ''));
     const created=creates.at(-1);assert.equal(created.model,name);assert.equal(created.data[field],value);
     assert.equal(String(created.data.organizer || created.data.author || created.data.uploadedBy),admin);
   }

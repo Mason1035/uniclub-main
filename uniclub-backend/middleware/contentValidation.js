@@ -18,7 +18,7 @@ const spamPatterns = [
 ];
 
 const validateContent = (req, res, next) => {
-  const { content } = req.body;
+  const { content } = req.body || {};
   
   if (!content) {
     return next(); // Skip validation if no content
@@ -109,7 +109,10 @@ const validateMediaFiles = (req, res, next) => {
 };
 
 const sanitizeContent = (req, res, next) => {
-  if (req.body.content) {
+  if (req.body?.content != null && (typeof req.body.content !== 'string' || req.body.content.length > 2000)) {
+    return res.status(400).json({ error: '请输入不超过 2000 字的内容。' });
+  }
+  if (req.body?.content) {
     // Remove potentially dangerous HTML tags and scripts
     req.body.content = req.body.content
       .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '')

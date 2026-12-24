@@ -3,8 +3,8 @@ const CosStorageAdapter = require('./CosStorageAdapter');
 const { MAX_FILE_BYTES, fail, safeKey, safeMaterialKey, safeStorageKey, QuantificationError } = require('../../utils/quantificationPolicy');
 const { functionEndpoint, validPrefix, cosEndpoint } = require('../QuantificationStorageSettings');
 
-// Upload-role credentials sign writes only. Reads use the download function's
-// signed COS URLs, matching the two separate roles of the original SCF system.
+// Contract 3 keeps signing keys inside SCF. Authenticated v2 can be enabled
+// only by an operator while migrating an already protected function pair.
 class ScfStorageAdapter extends CosStorageAdapter {
   constructor(env, dependencies = {}) {
     super(env, dependencies);
@@ -13,31 +13,42 @@ class ScfStorageAdapter extends CosStorageAdapter {
     this.tokenEndpoint = functionEndpoint(env.SCF_TOKEN_ENDPOINT);
     this.functionUrl = functionEndpoint(env.SCF_FUNCTION_URL);
     this.http = dependencies.http || axios;
-    // New server-only auth leaves existing quantification integrations intact.
-    // Activity media requires the secured contract and never permits fallback.
     this.serviceSecret = env.CLASSHUB_SCF_AUTH_SECRET || '';
+    this.pinned = this.tokenEndpoint === functionEndpoint(env.CLASSHUB_TRUSTED_SCF_TOKEN_ENDPOINT ?? env.SCF_TOKEN_ENDPOINT)
+      && this.functionUrl === functionEndpoint(env.CLASSHUB_TRUSTED_SCF_FUNCTION_URL ?? env.SCF_FUNCTION_URL);
+    this.allowV2 = env.CLASSHUB_SCF_ALLOW_SECURED_V2 === 'true';
+    this.business = 'quantification';
     this.readUrls = new Map();
     this.retainObjects = true;
   }
   describe() {
     const c = this.config;
-    return { provider: 'scf', configured: /^[a-z\d-]+-\d+$/.test(c.bucket) && /^ap-[a-z\d-]+$/.test(c.region) && c.endpoint === cosEndpoint(c.bucket, c.region) && validPrefix(this.directoryPrefix) && Boolean(this.tokenEndpoint && this.functionUrl) };
+    return { provider: 'scf', configured: this.pinned && this.serviceSecret.trim().length >= 32 && /^[a-z\d-]+-\d+$/.test(c.bucket) && /^ap-[a-z\d-]+$/.test(c.region) && c.endpoint === cosEndpoint(c.bucket, c.region) && validPrefix(this.directoryPrefix) && Boolean(this.tokenEndpoint && this.functionUrl) };
   }
-  async request(url, params) {
+  async request(url, params, body) {
     if (!this.describe().configured) fail(503, '云函数存储尚未配置，请联系管理员。', 'STORAGE_UNCONFIGURED');
     try {
-      const { data } = await this.http.get(url, { params, ...(this.serviceSecret ? { headers: { 'X-ClassHub-Service-Auth': this.serviceSecret } } : {}), timeout: 15000, maxRedirects: 0, maxContentLength: 2 * 1024 * 1024 });
-      if (data?.success !== true) fail(502, '云函数响应无效，请检查函数地址和接口配置。', 'SCF_CONTRACT');
+      if (![this.tokenEndpoint, this.functionUrl + '/list', this.functionUrl + '/download'].includes(url)) {
+        fail(503, '云函数地址不受信任。', 'SCF_UNTRUSTED');
+      }
+      const options = { params, headers: { 'X-ClassHub-Service-Auth': this.serviceSecret },
+        timeout: 15000, maxRedirects: 0, maxContentLength: 2 * 1024 * 1024, maxBodyLength: 32768 };
+      const { data } = await (body ? this.http.post(url, body, options) : this.http.get(url, options));
+      if (data?.success !== true || data.secured !== true ||
+          !(data.integrationVersion === 3 || (!body && this.allowV2 && data.integrationVersion === 2)) ||
+          (data.integrationVersion === 3 && data.credentials !== undefined)) {
+        fail(502, '云函数未启用安全协议，请检查部署。', this.business === 'activity' ? 'ACTIVITY_SCF_UPGRADE_REQUIRED' : 'SCF_CONTRACT');
+      }
       return data;
     } catch (error) {
       if (error instanceof QuantificationError) throw error;
-      if (url.endsWith('/download') && error.response?.status === 404) fail(404, '文件尚未上传完成或已不存在，请重试上传。', 'OBJECT_MISSING');
+      if ((body || url.endsWith('/download')) && error.response?.status === 404) fail(404, '文件尚未上传完成或已不存在，请重试上传。', 'OBJECT_MISSING');
       fail(502, '云函数无法响应，请检查函数地址、部署状态和运行角色权限。', 'SCF_UNAVAILABLE');
     }
   }
   cloudParams(extra = {}) { return { bucket: this.config.bucket, region: this.config.region, prefix: this.directoryPrefix, ...extra }; }
   params(key) {
-    if (!safeStorageKey(key)) fail(400, '对象路径无效。');
+    if (!safeStorageKey(key) || key.startsWith('activity/')) fail(400, '对象路径无效。');
     return { Bucket: this.config.bucket, Region: this.config.region, Key: key };
   }
   uploadKey(filename) {
@@ -59,20 +70,45 @@ class ScfStorageAdapter extends CosStorageAdapter {
     fail(409, '目录中已有同名文件，请修改 ZIP 文件名后再上传；已传完但尚未确认的文件请点击“重新确认提交”。', 'FILENAME_EXISTS');
   }
   async runtimeClient() {
+    if (!this.describe().configured) fail(503, '云函数存储尚未完成可信配置。', 'STORAGE_UNCONFIGURED');
     if (this.runtimePending) return this.runtimePending;
-    if (this.client && this.runtimeUntil > Date.now()) return this.client;
+    if (this.runtimeUntil > Date.now()) return this.client;
     this.runtimePending = (async () => {
       const data = await this.request(this.tokenEndpoint, this.cloudParams());
-      const c = data.credentials;
-      if (data.bucket !== this.config.bucket || data.region !== this.config.region || !c || !['TmpSecretId', 'TmpSecretKey', 'Token'].every(key => typeof c[key] === 'string' && c[key].length > 0 && c[key].length < 16384)) fail(502, '上传云函数凭证或存储桶信息不完整。', 'SCF_CONTRACT');
-      this.client = new this.Cos({ SecretId: c.TmpSecretId, SecretKey: c.TmpSecretKey, SecurityToken: c.Token, Timeout: 120000, Protocol: 'https:', Domain: new URL(this.config.endpoint).hostname });
+      if (data.business !== this.business || data.bucket !== this.config.bucket || data.region !== this.config.region) {
+        fail(502, '上传服务返回的存储目标不一致。', 'SCF_CONTRACT');
+      }
+      this.client = null;
+      if (this.allowV2 && data.integrationVersion === 2) {
+        // Existing private v2 endpoints only. Never forward any credential to the browser.
+        const c = data.credentials;
+        if (!c || !['TmpSecretId', 'TmpSecretKey', 'Token'].every(k => typeof c[k] === 'string' && c[k].length && c[k].length < 16384)) {
+          fail(502, '受保护的上传服务响应不完整。', 'SCF_CONTRACT');
+        }
+        this.client = new this.Cos({ SecretId: c.TmpSecretId, SecretKey: c.TmpSecretKey,
+          SecurityToken: c.Token, Timeout: 120000, Protocol: 'https:', Domain: new URL(this.config.endpoint).hostname });
+      }
       this.runtimeUntil = Date.now() + 15000;
       return this.client;
     })();
     try { return await this.runtimePending; } finally { this.runtimePending = null; }
   }
-  getClient() { if (!this.client) fail(503, '上传云函数凭证尚未获取。'); return this.client; }
-  async call(method, params) { await this.runtimeClient(); return super.call(method, params); }
+  getClient() { if (!this.client) fail(503, '当前存储服务只允许指定对象操作。'); return this.client; }
+  async call(method, params) {
+    this.params(params.Key);
+    if (await this.runtimeClient()) return super.call(method, params);
+    const operation = { getObjectUrl: 'put', multipartInit: 'init', multipartListPart: 'parts',
+      multipartComplete: 'complete', multipartAbort: 'abort' }[method];
+    if (!operation || (operation === 'put' && params.Method !== 'PUT')) fail(400, '不允许此存储操作。');
+    const body = { operation: operation === 'put' && params.restore === true ? 'restore' : operation, key: params.Key, uploadId: params.Headers?.['x-cos-meta-classhub-upload'] || params.subject,
+      multipartId: params.UploadId || params.Query?.uploadId, partNumber: Number(params.Query?.partNumber) || undefined,
+      marker: params.PartNumberMarker, size: Number(params.Headers?.['Content-Length']) || undefined, parts: params.Parts };
+    const prefix = this.business === 'activity' ? 'activity/' : this.directoryFor(params.Key);
+    const data = await this.request(this.tokenEndpoint, this.cloudParams({ prefix }), body);
+    if (data.business !== this.business || data.bucket !== this.config.bucket || data.region !== this.config.region ||
+        !data.result || (operation === 'init' && !data.result.UploadId)) fail(502, '上传签名服务响应无效。', 'SCF_CONTRACT');
+    return data.result;
+  }
   async credentials(key) {
     this.params(key);
     await this.runtimeClient();
@@ -90,12 +126,14 @@ class ScfStorageAdapter extends CosStorageAdapter {
     if (parts.length !== count || parts.some((p, index) => p.partNumber !== index + 1 || p.size !== Math.min(partBytes, fileSize - index * partBytes) || !p.etag)) fail(409, '文件分片尚未上传完整，请继续上传后再确认。', 'PARTS_INCOMPLETE');
     await this.call('multipartComplete', { ...this.params(key), UploadId: uploadId, Parts: parts.map(p => ({ PartNumber: p.partNumber, ETag: p.etag })), Headers: { 'x-cos-forbid-overwrite': 'true' } });
   }
-  async authorizeUpload(key, multipartId, partNumber, uploadId) {
+  async authorizeUpload(key, multipartId, partNumber, uploadId, size, { restore = false } = {}) {
     this.params(key);
     const headers = { 'Content-Type': 'application/zip' };
     if (!multipartId) { headers['x-cos-acl'] = 'private'; headers['x-cos-forbid-overwrite'] = 'true'; if (uploadId) headers['x-cos-meta-classhub-upload'] = uploadId; }
     const query = multipartId ? { uploadId: multipartId, partNumber: String(partNumber) } : {};
-    const data = await this.call('getObjectUrl', { ...this.params(key), Method: 'PUT', Sign: true, Expires: 300, Query: query, Headers: headers });
+    if (!Number.isSafeInteger(size) || size < 1 || size > MAX_FILE_BYTES) fail(400, '缺少上传大小。');
+    const data = await this.call('getObjectUrl', { ...this.params(key), Method: 'PUT', Sign: true, Expires: 300,
+      subject: uploadId, restore, Query: query, Headers: { ...headers, 'Content-Length': String(size) } });
     return { url: this.validateUrl(data.Url, key), headers, expiresAt: new Date(Date.now() + 300000) };
   }
   validateUrl(value, key) {
@@ -158,7 +196,7 @@ class ScfStorageAdapter extends CosStorageAdapter {
     try {
       const response = await this.http.get(await this.readUrl(source), { headers: { 'If-Match': etag }, responseType: 'stream', timeout: 180000, maxRedirects: 0 });
       stream = response.data;
-      const authorization = await this.authorizeUpload(target, '', null, uploadId);
+      const authorization = await this.authorizeUpload(target, '', null, uploadId, sourceHead.fileSize, { restore: true });
       await this.http.put(authorization.url, stream, { headers: { ...authorization.headers, 'Content-Length': String(sourceHead.fileSize) }, maxRedirects: 0, timeout: 180000, maxBodyLength: MAX_FILE_BYTES });
     } catch (error) { this.storageError(error); }
     finally { stream?.destroy(); }

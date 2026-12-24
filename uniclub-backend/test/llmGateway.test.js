@@ -7,7 +7,11 @@ const { createLlmGateway } = require('../routes/llmGateway');
 const secret = 'isolated-test-gateway-secret-at-least-32-characters';
 const sessionSecret = 'isolated-test-classhub-session-secret';
 const id = '111111111111111111111111';
-let account, roster, upstream, server, origin, captured;
+let account, roster, upstream, server, origin, captured, quotaCalls;
+const quota = {
+  async reserveAmount(userId, amount, options) { quotaCalls.push({ action: 'reserve', userId, amount, options }); return { callId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', reservedTokens: amount }; },
+  async settle(userId, callId, usage) { quotaCalls.push({ action: 'settle', userId, callId, usage }); },
+};
 const listen = app => new Promise(resolve => { const server = app.listen(0, '127.0.0.1', () => resolve(server)); });
 before(async () => {
   upstream = await listen(http.createServer((req, res) => {
@@ -17,11 +21,11 @@ before(async () => {
     req.resume(); req.on('end', () => res.end(JSON.stringify({ ok: true })));
   }));
   const app = express();
-  app.use(createLlmGateway({ secret, sessionSecret, target: `http://127.0.0.1:${upstream.address().port}`, UserModel: { findById() { return { select() { return this; }, lean: async () => account }; } }, RosterModel: { exists: async () => roster } }));
+  app.use(createLlmGateway({ secret, sessionSecret, target: `http://127.0.0.1:${upstream.address().port}`, quota, UserModel: { findById() { return { select() { return this; }, lean: async () => account }; } }, RosterModel: { exists: async () => roster } }));
   server = await listen(app); origin = `http://127.0.0.1:${server.address().port}`;
 });
 after(async () => { for (const s of [server, upstream]) { s.closeAllConnections(); await new Promise(r => s.close(r)); } });
-beforeEach(() => { account = { _id: id, name: '本班学生', uniqueId: 'student', isEnrolled: true, role: 'student', tokenVersion: 0 }; roster = true; captured = null; });
+beforeEach(() => { account = { _id: id, name: '本班学生', uniqueId: 'student', isEnrolled: true, role: 'student', tokenVersion: 0 }; roster = true; captured = null; quotaCalls = []; });
 const token = claims => jwt.sign({ userId: id, tokenVersion: 0, ...claims }, sessionSecret, { expiresIn: '1h' });
 const session = value => fetch(`${origin}/api/llm/session`, { method: 'POST', headers: { Authorization: `Bearer ${value || token()}` } });
 const request = (path, options = {}) => fetch(`${origin}/LLM${path}`, { ...options, headers: { Cookie: `classhub_llm=${token()}`, ...options.headers } });
@@ -61,6 +65,17 @@ test('native signup and cross-site mutations are blocked', async () => {
   assert.equal((await request('/api/v1/auths/signup', { method: 'POST' })).status, 403);
   assert.equal((await request('/api/chat/completions', { method: 'POST', headers: { Origin: 'https://another.example', 'Content-Type': 'application/json' }, body: '{}' })).status, 403);
   assert.equal(captured, null);
+});
+test('only the signed loopback worker can reserve and settle the shared quota', async () => {
+  const endpoint = path => `${origin}/api/llm/quota/${path}`;
+  const worker = jwt.sign({ sub: id }, secret, { algorithm: 'HS256', audience: 'classhub-llm-quota', issuer: 'classhub-llm-worker', expiresIn: 30 });
+  const denied = await fetch(endpoint('reserve'), { method: 'POST', headers: { 'Content-Type': 'application/json', Cookie: `classhub_llm=${token()}` }, body: JSON.stringify({ amount: 20000 }) });
+  assert.equal(denied.status, 401); assert.equal(quotaCalls.length, 0);
+  const reserved = await fetch(endpoint('reserve'), { method: 'POST', headers: { Authorization: `Bearer ${worker}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ amount: 20000 }) });
+  assert.equal(reserved.status, 200); assert.deepEqual(await reserved.json(), { callId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', reservedTokens: 20000 });
+  assert.deepEqual(quotaCalls[0], { action: 'reserve', userId: id, amount: 20000, options: { maxConcurrent: 1, maxCalls: 30 } });
+  const settled = await fetch(endpoint('settle'), { method: 'POST', headers: { Authorization: `Bearer ${worker}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ callId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', usedTokens: 1234 }) });
+  assert.equal(settled.status, 204); assert.equal(quotaCalls[1].action, 'settle'); assert.equal(quotaCalls[1].usage.totalTokens, 1234);
 });
 test('logout clears only the workspace cookie', async () => {
   const response = await fetch(`${origin}/api/llm/session`, { method: 'DELETE' });

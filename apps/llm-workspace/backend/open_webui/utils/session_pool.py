@@ -116,7 +116,7 @@ async def cleanup_response(
                 await result
 
 
-async def stream_wrapper(response, session=None, passthrough=False):
+async def stream_wrapper(response, session=None, passthrough=False, meter=None):
     """Wrap a stream to ensure cleanup happens even if streaming is interrupted.
 
     This is more reliable than BackgroundTask which may not run if the client
@@ -132,6 +132,12 @@ async def stream_wrapper(response, session=None, passthrough=False):
         else:
             stream = stream_chunks_handler(response.content)
         async for chunk in stream:
+            if meter is not None:
+                meter.observe(chunk)
             yield chunk
     finally:
-        await cleanup_response(response, session)
+        try:
+            await cleanup_response(response, session)
+        finally:
+            if meter is not None:
+                await meter.settle()

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useLayoutEffect, useCallback } from 'react';
 import { AuthContext, type User } from './authContextState';
-import { readToken, clearSession, authHeaders } from '../lib/session';
+import { readToken, clearSession, authHeaders, logoutSession } from '../lib/session';
 import { normalizeAccess } from '../lib/roles';
 import { loadCurrentUser } from '../lib/currentUser';
 import { readAuthSnapshot, saveAuthIdentity, sessionScope } from '../lib/authIdentity';
@@ -79,7 +79,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setError(null);
       const response = await fetch('/api/auth/login', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ uniqueId: uniqueId.trim(), password }),
+        body: JSON.stringify({ uniqueId: uniqueId.trim(), password, browserSession: true }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Login failed');
@@ -90,7 +90,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
   const logout = useCallback(async () => {
-    clearSession();
+    if (!await logoutSession()) return;
     setSession({ scope: 'guest', token: null, user: null, verified: false, verifying: false });
   }, []);
   const loading = !!session.token && !session.user;

@@ -5,6 +5,7 @@ import base64
 import io
 import logging
 import mimetypes
+import os
 import re
 import uuid
 from contextlib import nullcontext
@@ -33,6 +34,7 @@ from open_webui.retrieval.web.utils import assert_identity_encoding, get_ssrf_sa
 from open_webui.routers.files import get_file_content_by_id, upload_file_handler
 from open_webui.utils.access_control import has_permission
 from open_webui.utils.auth import get_admin_user, get_verified_user
+from open_webui.utils.classhub import classhub_generated_metadata, reserve_classhub_image
 from open_webui.utils.headers import include_user_info_headers
 from open_webui.utils.images.comfyui import (
     ComfyUICreateImageForm,
@@ -527,6 +529,7 @@ async def get_image_data(data: str, headers=None, trusted_base_url: str | None =
 async def upload_image(request, image_data, content_type, metadata, user, db=None):
     if image_data is None or content_type is None:
         raise ValueError('Failed to retrieve image data from the generation backend')
+    metadata = await classhub_generated_metadata(user, image_data, metadata)
     image_format = IMAGE_FILE_EXTENSIONS.get(content_type.lower()) or mimetypes.guess_extension(content_type) or '.png'
     file = UploadFile(
         file=io.BytesIO(image_data),
@@ -618,11 +621,20 @@ async def image_generations(
     if form_data.size and 'x' in form_data.size:
         size = form_data.size
 
+    if os.getenv('CLASSHUB_MODE') == 'true' and (
+        size not in ('512x512', '1024x1024') or (form_data.size and form_data.size != size)
+    ):
+        raise HTTPException(400, '图片尺寸仅支持 512x512 或 1024x1024。')
     width, height = tuple(map(int, size.split('x')))
 
     metadata = metadata or {}
 
     model = await get_image_model(request)
+    reservation = None
+    if os.getenv('CLASSHUB_MODE') == 'true':
+        if image_config.IMAGE_GENERATION_ENGINE != 'openai':
+            raise HTTPException(503, '班级工作区仅开放已核算的图片服务。')
+        reservation = await reserve_classhub_image(user, form_data.prompt, form_data.n, size)
 
     try:
         if image_config.IMAGE_GENERATION_ENGINE == 'openai':
@@ -658,6 +670,8 @@ async def image_generations(
                 **({} if not image_config.IMAGES_OPENAI_API_PARAMS else image_config.IMAGES_OPENAI_API_PARAMS),
             }
 
+            if reservation:
+                data.update(model=model, prompt=form_data.prompt, size=size, n=1)
             session = await get_session()
             async with session.post(
                 url=url,
@@ -669,6 +683,8 @@ async def image_generations(
                 r.raise_for_status()
                 res = await r.json(content_type=None)
 
+            if reservation and (not isinstance(res, dict) or not isinstance(res.get('data'), list) or len(res['data']) != 1):
+                raise ValueError('Image provider returned an unexpected image count')
             images = []
 
             for image in res['data']:
@@ -684,6 +700,8 @@ async def image_generations(
 
                 _, image_file = await upload_image(request, image_data, content_type, {**data, **metadata}, user)
                 images.append(image_file)
+            if reservation:
+                await reservation.settle()
             return images
 
         elif image_config.IMAGE_GENERATION_ENGINE == 'gemini':
@@ -850,7 +868,12 @@ async def image_generations(
         error = e
         if isinstance(e, aiohttp.ClientResponseError):
             error = e.message
+        if reservation and isinstance(e, aiohttp.ClientResponseError) and 400 <= e.status < 500:
+            await reservation.release()
         raise HTTPException(status_code=400, detail=ERROR_MESSAGES.DEFAULT(error))
+    finally:
+        if reservation and not reservation.settled:
+            await reservation.settle()
 
 
 class EditImageForm(BaseModel):
@@ -907,6 +930,8 @@ async def image_edits(
     metadata: dict | None = None,
     user=Depends(get_verified_user),
 ):
+    if os.getenv('CLASSHUB_MODE') == 'true':
+        raise HTTPException(403, '班级工作区未开放图片编辑服务。')
     image_config = await get_image_config()
     size = None
     width, height = None, None

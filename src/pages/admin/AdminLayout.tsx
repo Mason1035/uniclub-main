@@ -22,7 +22,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { clearSession } from './adminApi';
+import { logoutSession } from '../../lib/session';
 import { useAdminSession } from './adminSession';
 import BrandLogo from '../../components/BrandLogo';
 import AppearanceToggle from '../../components/AppearanceToggle';
@@ -97,8 +97,8 @@ const AdminLayout: React.FC = () => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const isOverview = permitted && location.pathname.replace(/\/+$/, '') === '/admin';
 
-  const handleLogout = () => {
-    clearSession();
+  const handleLogout = async () => {
+    if (!await logoutSession()) return;
     window.location.href = '/admin';
   };
 

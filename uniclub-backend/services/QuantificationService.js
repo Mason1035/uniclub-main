@@ -109,7 +109,8 @@ class QuantificationService {
     if (!this.storage.authorizeUpload) fail(400, '当前存储方式不使用云函数上传签名。');
     const part = body.partNumber;
     if (u.multipartId ? !Number.isInteger(part) || part < 1 || part > Math.ceil(u.fileSize / PART_BYTES) : part !== null) fail(400, '上传分片编号无效。');
-    const authorization = await this.storage.authorizeUpload(u.stagingKey, u.multipartId, part, idOf(u));
+    const authorization = await this.storage.authorizeUpload(u.stagingKey, u.multipartId, part, idOf(u),
+      u.multipartId ? Math.min(PART_BYTES, u.fileSize - (part - 1) * PART_BYTES) : u.fileSize);
     await this.repo.updateUpload(id, { credentialExpiresAt: new Date(authorization.expiresAt) });
     return authorization;
   }

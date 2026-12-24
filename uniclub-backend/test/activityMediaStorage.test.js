@@ -8,7 +8,7 @@ const { safeMediaKey, validateUpload, verifyImage, MAX_IMAGE_BYTES } = require('
 const key = 'activity/aaaaaaaaaaaaaaaaaaaaaaaa/photos/bbbbbbbbbbbbbbbbbbbbbbbb.png';
 const thumbnailKey = 'activity/aaaaaaaaaaaaaaaaaaaaaaaa/photos/bbbbbbbbbbbbbbbbbbbbbbbb-thumb.webp';
 const secret = 'isolated-test-service-secret-32-bytes';
-const env = { OBJECT_STORAGE_PROVIDER: 'scf', COS_BUCKET: 'isolated-media-1234567890', COS_REGION: 'ap-guangzhou', COS_ENDPOINT: 'https://isolated-media-1234567890.cos.ap-guangzhou.myqcloud.com', SCF_TOKEN_ENDPOINT: 'https://isolated-token.ap-guangzhou.tencentscf.com', SCF_FUNCTION_URL: 'https://isolated-download.ap-guangzhou.tencentscf.com', CLASSHUB_SCF_AUTH_SECRET: secret };
+const env = { CLASSHUB_SCF_ALLOW_SECURED_V2: 'true', OBJECT_STORAGE_PROVIDER: 'scf', COS_BUCKET: 'isolated-media-1234567890', COS_REGION: 'ap-guangzhou', COS_ENDPOINT: 'https://isolated-media-1234567890.cos.ap-guangzhou.myqcloud.com', SCF_TOKEN_ENDPOINT: 'https://isolated-token.ap-guangzhou.tencentscf.com', SCF_FUNCTION_URL: 'https://isolated-download.ap-guangzhou.tencentscf.com', CLASSHUB_SCF_AUTH_SECRET: secret };
 
 test('activity path and metadata validators reject other prefixes, traversal and unsupported formats', () => {
   assert.ok(safeMediaKey(key)); assert.ok(safeMediaKey(thumbnailKey));
@@ -32,7 +32,7 @@ test('activity storage refuses missing service auth and old SCF contract, withou
 });
 test('secured SCF headers stay server-side; actual SDK signs exact private no-overwrite image PUT for five minutes', async () => {
   const calls = [];
-  const adapter = new Storage(env, { http: { get: async (url, options) => { calls.push({ url, options }); return { data: { success: true, secured: true, business: 'activity', bucket: env.COS_BUCKET, region: env.COS_REGION, credentials: { TmpSecretId: 'test-temp-id', TmpSecretKey: 'test-temp-key', Token: 'test-token' } } }; } } });
+  const adapter = new Storage(env, { http: { get: async (url, options) => { calls.push({ url, options }); return { data: { success: true, secured: true, integrationVersion: 2, business: 'activity', bucket: env.COS_BUCKET, region: env.COS_REGION, credentials: { TmpSecretId: 'test-temp-id', TmpSecretKey: 'test-temp-key', Token: 'test-token' } } }; } } });
   const result = await adapter.authorizeImage(key, 'image/png', 'bbbbbbbbbbbbbbbbbbbbbbbb', 100); const url = new URL(result.url);
   assert.equal(calls[0].options.headers['X-ClassHub-Service-Auth'], secret); assert.equal(calls[0].options.params.business, 'activity'); assert.equal(calls[0].options.params.prefix, 'activity/');
   assert.equal(url.origin, env.COS_ENDPOINT); assert.equal(decodeURIComponent(url.pathname), '/' + key); assert.ok(url.searchParams.has('q-signature'));

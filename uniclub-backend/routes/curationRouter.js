@@ -10,7 +10,10 @@ const { curationLimit } = require('../middleware/rateLimit');
 router.get('/homepage', activityReader, async (req, res) => {
   try {
     console.log('🏠 API: Fetching curated homepage content...');
-    const homepageContent = await ContentCurationService.getHomepageContent({ includeActivities: req.canReadActivities === true });
+    const homepageContent = await ContentCurationService.getHomepageContent({
+      includeActivities: req.canReadActivities === true,
+      includeSocial: await require('../utils/membership').currentMember(req),
+    });
     homepageContent.events = await Promise.all(homepageContent.events.map(row => activityPreview(row, req.user?.userId)));
     
     console.log('🏠 API: Homepage content retrieved:', {

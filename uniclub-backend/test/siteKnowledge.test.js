@@ -130,7 +130,7 @@ test('stale isEnrolled flag cannot expose activities or club posts, and private/
   enrolled=false;
   const revoked=(await service().retrieve('稀疏检索',context)).map(item=>item.id);
   assert.equal(revoked.some(id=>id.startsWith('event:')||id.startsWith('social:1:')),false);
-  assert.equal(revoked.some(id=>id.startsWith('social:0:')),true);
+  assert.equal(revoked.some(id=>id.startsWith('social:0:')),false);
 });
 
 test('soft deleted and unfinished archives are excluded; ended archives and public past events retain real routes', async () => {

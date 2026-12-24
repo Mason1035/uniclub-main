@@ -1,76 +1,114 @@
 import json
 import os
 import unittest
+import time
 from unittest.mock import patch
+from urllib.parse import urlparse, parse_qs
 from index import main_handler
 
 
 class HandlerTest(unittest.TestCase):
     def setUp(self):
-        self.env = {"TENCENTCLOUD_SECRETID": "test-id", "TENCENTCLOUD_SECRETKEY": "test-key", "TENCENTCLOUD_SESSIONTOKEN": "test-session"}
-        self.event = {"httpMethod": "GET", "queryString": {"bucket": "isolated-classhub-1234567890", "region": "ap-guangzhou"}}
+        self.secret = "isolated-service-auth-32-characters-only"
+        self.env = dict(TENCENTCLOUD_SECRETID="test-id", TENCENTCLOUD_SECRETKEY="isolated-signing-key",
+                        TENCENTCLOUD_SESSIONTOKEN="test-session", CLASSHUB_SCF_AUTH_SECRET=self.secret,
+                        COS_BUCKET="isolated-classhub-1234567890", COS_REGION="ap-guangzhou")
+        self.target = {"bucket": self.env["COS_BUCKET"], "region": self.env["COS_REGION"],
+                       "business": "quantification", "prefix": "quantification/"}
+        self.put = dict(key="quantification/文件.zip", operation="put", size=22, uploadId="1"*24)
 
-    def test_public_get_returns_scf_role_credentials_without_access_headers(self):
-        with patch.dict(os.environ, self.env, clear=True):
-            result = main_handler(self.event, None)
-            self.assertEqual(result["statusCode"], 200)
-            body = json.loads(result["body"])
-            self.assertEqual(body["credentials"], {"TmpSecretId": "test-id", "TmpSecretKey": "test-key", "Token": "test-session"})
-            self.assertEqual(body["bucket"], self.event["queryString"]["bucket"])
-            self.assertEqual(body["region"], self.event["queryString"]["region"])
-            self.assertEqual(result["headers"]["Cache-Control"], "no-store")
+    def request(self, expected, *, auth=None, method="GET", body=None, target=None, env=None):
+        event = {"httpMethod": method, "queryString": target or self.target, "body": json.dumps(body),
+                 "headers": {"X-ClassHub-Service-Auth": self.secret if auth is None else auth}}
+        with patch.dict(os.environ, self.env if env is None else env, clear=True):
+            result = main_handler(event, None)
+        self.assertEqual(result["statusCode"], expected)
+        self.assertEqual(result["headers"]["Cache-Control"], "no-store")
+        for value in ("credentials", "TmpSecretKey", self.secret, "isolated-signing-key"):
+            self.assertNotIn(value, result["body"])
+        return json.loads(result["body"])
 
-    def test_rejects_invalid_target_and_non_get(self):
-        with patch.dict(os.environ, self.env, clear=True):
-            self.event["httpMethod"] = "POST"
-            self.assertEqual(main_handler(self.event, None)["statusCode"], 405)
-            self.event["httpMethod"] = "GET"
-            self.event["queryString"]["bucket"] = "../bad"
-            self.assertEqual(main_handler(self.event, None)["statusCode"], 400)
+    def test_missing_weak_or_incorrect_service_auth_never_enters_sdk(self):
+        with patch("index.client") as sdk:
+            for secret in ("", "short", " "*36):
+                self.request(403, auth=secret, env={**self.env, "CLASSHUB_SCF_AUTH_SECRET": secret})
+            for auth in ("", "wrong", "错误鉴权", self.secret+"é"):
+                self.request(403, auth=auth)
+                self.request(403, method="POST", auth=auth, body=self.put)
+            sdk.assert_not_called()
 
-    def test_non_ascii_unauthorized_headers_return_forbidden(self):
-        secret = "isolated-test-service-secret-32-bytes"
-        secured_env = {**self.env, "CLASSHUB_SCF_AUTH_SECRET": secret, "COS_BUCKET": self.event["queryString"]["bucket"]}
-        with patch.dict(os.environ, secured_env, clear=True):
-            for supplied in ("é", "错误鉴权", secret + "é"):
-                with self.subTest(header_kind="non_ascii"):
-                    self.event["headers"] = {"X-ClassHub-Service-Auth": supplied}
-                    result = main_handler(self.event, None)
-                    self.assertEqual(result["statusCode"], 403)
-                    body = json.loads(result["body"])
-                    self.assertFalse(body["success"])
-                    self.assertNotIn("credentials", body)
+    def test_health_never_returns_role_credentials_even_with_valid_auth(self):
+        data = self.request(200)
+        self.assertTrue(data["secured"])
+        self.assertEqual(data["integrationVersion"], 3)
+        self.assertNotIn("test-session", str(data))
+        self.request(405, method="DELETE")
 
-    def test_missing_role_credentials_never_reports_success(self):
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(main_handler(self.event, None)["statusCode"], 503)
+    def test_missing_role_and_storage_configuration_fail_closed(self):
+        for field in ("COS_BUCKET", "COS_REGION", "TENCENTCLOUD_SECRETKEY", "TENCENTCLOUD_SESSIONTOKEN"):
+            self.request(503, env={**self.env, field: ""})
 
-    def test_activity_is_refused_in_legacy_open_mode(self):
-        self.event["queryString"].update({"business": "activity", "prefix": "activity/"})
-        with patch.dict(os.environ, self.env, clear=True):
-            self.assertEqual(main_handler(self.event, None)["statusCode"], 403)
+    def test_fixed_target_operation_and_scope(self):
+        for changes in ({"bucket": "../bad"}, {"bucket": "another-1234567890"}, {"region": "ap-beijing"},
+                        {"prefix": "activity/"}, {"prefix": "other/"}, {"business": "activity"}):
+            self.request(403, target={**self.target, **changes})
+        with patch("index.client") as sdk:
+            for changes in ({"key": "quantification/../file.zip"}, {"key": "activity/image.png"},
+                            {"operation": "read"}, {"size": 0}, {"size": 999999999},
+                            {"multipartId": "part", "partNumber": 26}, {"operation": "delete"}):
+                self.request(400, method="POST", body={**self.put, **changes})
+            sdk.assert_not_called()
 
-    def test_secured_contract_requires_header_fixed_bucket_region_and_prefix(self):
-        secret = "isolated-test-service-secret-32-bytes"
-        secured_env = {**self.env, "CLASSHUB_SCF_AUTH_SECRET": secret, "COS_BUCKET": "isolated-classhub-1234567890", "COS_REGION": "ap-guangzhou"}
-        self.event["queryString"].update({"business": "activity", "prefix": "activity/"})
-        with patch.dict(os.environ, secured_env, clear=True):
-            self.assertEqual(main_handler(self.event, None)["statusCode"], 403)
-            self.event["headers"] = {"X-ClassHub-Service-Auth": "wrong"}
-            self.assertEqual(main_handler(self.event, None)["statusCode"], 403)
-            self.event["headers"] = {"x-classhub-service-auth": secret}
-            result = main_handler(self.event, None)
-            self.assertEqual(result["statusCode"], 200)
-            body = json.loads(result["body"])
-            self.assertTrue(body["secured"])
-            self.assertEqual(body["business"], "activity")
-            self.event["queryString"]["bucket"] = "another-bucket-1234567890"
-            self.assertEqual(main_handler(self.event, None)["statusCode"], 403)
-            self.event["queryString"]["bucket"] = secured_env["COS_BUCKET"]
-            self.event["queryString"]["prefix"] = "quantification/"
-            self.assertEqual(main_handler(self.event, None)["statusCode"], 403)
-            self.event["queryString"].update({"business": "quantification", "prefix": "quantification/"})
-            self.assertEqual(main_handler(self.event, None)["statusCode"], 200)
+    def test_legacy_zip_recovery_does_not_raise_part_limits(self):
+        large = {**self.put, "size": 500 * 1024 * 1024}
+        self.request(400, method="POST", body=large)
+        recovery = {**large, "operation": "restore"}
+        self.request(200, method="POST", body=recovery)
+        self.request(400, method="POST", body={**recovery, "size": large["size"] + 1})
+        self.request(400, method="POST", body={**recovery, "multipartId": "session", "partNumber": 1})
+
+    def test_sdk_generates_short_exact_put_and_part_urls_without_network(self):
+        for extra in ({}, {"multipartId": "session", "partNumber": 2}):
+            result = self.request(200, method="POST", body={**self.put, **extra})["result"]
+            url = urlparse(result["Url"])
+            self.assertEqual(url.scheme, "https")
+            self.assertEqual(url.hostname, self.env["COS_BUCKET"]+".cos.ap-guangzhou.myqcloud.com")
+            signed = parse_qs(url.query)
+            start, end = map(int, signed["q-key-time"][0].split(";"))
+            # COS backdates the validity start by 60 seconds for clock skew.
+            self.assertEqual(end - start, 360)
+            self.assertTrue(295 <= end - int(time.time()) <= 300)
+            for header in ("content-length", "host", "content-type"):
+                self.assertIn(header, signed["q-header-list"][0])
+            self.assertIn("x-cos-security-token", signed)
+            if extra:
+                self.assertEqual(signed["partNumber"], ["2"])
+                self.assertIn("uploadid", signed["q-url-param-list"][0])
+            else:
+                self.assertIn("x-cos-forbid-overwrite", signed["q-header-list"][0])
+
+    def test_activity_requires_protected_activity_scope_and_signed_size(self):
+        target = {**self.target, "business": "activity", "prefix": "activity/"}
+        body = {**self.put, "key": "activity/"+"a"*24+"/photos/"+"b"*24+".webp"}
+        self.request(403, auth="", target=target, body=body, method="POST")
+        self.request(400, method="POST", target=target, body=self.put)
+        data = self.request(200, method="POST", target=target, body=body)
+        self.assertIn("content-length", parse_qs(urlparse(data["result"]["Url"]).query)["q-header-list"][0])
+
+    def test_multipart_scopes_are_bound_and_result_is_minimal(self):
+        with patch("index.client") as sdk:
+            sdk.return_value.create_multipart_upload.return_value = {"UploadId": "session", "Ignored": True}
+            start = self.request(200, method="POST", body={**self.put, "operation": "init"})
+            self.assertEqual(start["result"], {"UploadId": "session"})
+            data = {**self.put, "multipartId": "session"}
+            sdk.return_value.list_parts.return_value = {"Part": {"ETag": "aabb", "PartNumber": 1, "Size": 22}}
+            parts = self.request(200, method="POST", body={**data, "operation": "parts"})["result"]
+            self.assertEqual(parts["Part"][0]["Size"], 22)
+            self.request(200, method="POST", body={**data, "operation": "complete", "parts": [{"ETag": "aabb", "PartNumber": 1}]})
+            sdk.return_value.complete_multipart_upload.assert_called_once()
+            self.request(200, method="POST", body={**data, "operation": "abort"})
+            sdk.return_value.abort_multipart_upload.assert_called_once_with(
+                Bucket=self.env["COS_BUCKET"], Key=self.put["key"], UploadId="session")
 
 
 if __name__ == "__main__":

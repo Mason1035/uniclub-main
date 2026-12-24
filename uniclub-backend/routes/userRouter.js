@@ -9,6 +9,7 @@ const { avatarUploadLimit } = require('../middleware/rateLimit');
 const multer = require('multer');
 const { resolveUserSettings, validateSettingsPatch } = require('../utils/petSettingsPolicy');
 const { validateProfilePatch, validateEmail, selfProfile, selfSecurity, selfUser } = require('../utils/accountSettingsPolicy');
+const { canReadProfile } = require('../utils/membership');
 const { prepareAvatar } = require('../utils/avatarImage');
 const { createRandomCallMembersService } = require('../services/RandomCallMembersService');
 const randomCallMembers = createRandomCallMembersService();
@@ -107,15 +108,20 @@ router.delete('/avatar', authenticateToken, ownQuery, async (req, res) => {
     res.json({ success: true, profile: selfProfile(user) });
   } catch { res.status(503).json({ error: '头像暂时无法移除，请重试。' }); }
 });
-router.get('/avatar/:userId', async (req, res) => {
+router.get('/avatar/:userId', authenticateToken.optionalMedia, async (req, res) => {
+  res.vary('Cookie').vary('Authorization').set({
+    'Cache-Control': 'private, no-store', 'Cross-Origin-Resource-Policy': 'same-origin',
+    'Content-Security-Policy': "default-src 'none'; sandbox", 'X-Content-Type-Options': 'nosniff',
+  });
   if (!mongoose.Types.ObjectId.isValid(req.params.userId)) return res.status(404).json({ error: 'Avatar not found' });
   try {
-    const user = await User.findById(req.params.userId).select('profile.avatar');
+    const user = await User.findById(req.params.userId).select('settings.profileVisibility profile.avatar');
+    if (!await canReadProfile(req, user)) return res.status(404).json({ error: 'Avatar not found' });
     const avatar = user?.profile?.avatar;
     if (!avatar?.data || !['image/jpeg', 'image/png', 'image/webp'].includes(avatar.contentType)) return res.status(404).json({ error: 'Avatar not found' });
     const data = Buffer.from(avatar.data.split(',')[1] || '', 'base64');
     if (!data.length) return res.status(404).json({ error: 'Avatar not found' });
-    res.set({ 'Content-Type': avatar.contentType, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'private, max-age=300' });
+    res.set('Content-Type', avatar.contentType);
     res.send(data);
   } catch { res.status(503).json({ error: '头像暂时无法加载。' }); }
 });

@@ -123,7 +123,7 @@ function blockEnd(config, start) {
 }
 
 // Parse location braces rather than replacing a proxy block with a broad regex.
-// Keep API streaming/upload settings and media cache semantics intact.
+// Keep API streaming settings. Legacy static URLs must never serve member files.
 function updateLocations(block) {
   const locations = /^([ \t]*)location\s+([^\n]*?)\s*\{/gm;
   let match, cursor = 0, updated = '', fallbackFound = false;
@@ -142,9 +142,9 @@ function updateLocations(block) {
     } else if (declaration === '/api/' || declaration.includes('/api/social/posts')) {
       location = location.replace(/^[ \t]*add_header (?:X-Robots-Tag|Cache-Control|X-Content-Type-Options|Referrer-Policy)\s+[^;]*;\n?/gm, '');
       location = location.replace('{', '{\n' + indent(privateHeaders, padding));
-    } else if (declaration === '/uploads/') {
-      location = location.replace(/^[ \t]*add_header (?:X-Robots-Tag|X-Content-Type-Options|Referrer-Policy)\s+[^;]*;\n?/gm, '');
-      location = location.replace('{', '{\n' + indent(`add_header X-Robots-Tag "noindex, nofollow, noarchive" always;\n${securityHeaders}`, padding));
+    } else if (declaration === '/uploads/' || declaration === '^~ /uploads/') {
+      location = match[1] + 'location ^~ /uploads/ {\n' + indent(privateHeaders, padding) +
+        '\n' + padding + 'return 404;\n' + match[1] + '}';
     }
     updated += block.slice(cursor, match.index) + location;
     cursor = end;

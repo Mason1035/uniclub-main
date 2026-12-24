@@ -25,7 +25,7 @@ router.get('/', authenticateToken, async (req, res) => {
       ...await assignmentVisibility(req.user.userId),
     };
     const notifications = await Notification.find(filter)
-      .populate('actor', 'name displayName profile.avatar uniqueId')
+      .populate('actor', 'name displayName')
       .populate('comment', 'content')
       .populate('article', 'title')
       .sort({ createdAt: -1 })
